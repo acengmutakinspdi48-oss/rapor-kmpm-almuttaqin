@@ -21129,7 +21129,7 @@ function renderPenilaianKokurikuler(container) {
     }
   }
 
-  function patchSingleKetDiriSheet(sheetEl, singleFallback) {
+function patchSingleKetDiriSheet(sheetEl, singleFallback) {
     const st = findStudentForKetDiriSheet(sheetEl, singleFallback);
     if (!st) return;
 
@@ -21140,7 +21140,7 @@ function renderPenilaianKokurikuler(container) {
 
       let noText = '';
       let labelCell = null;
-      let valCell = tds[tds.length - 1];
+      const valCell = tds[tds.length - 1];
 
       if (tds.length >= 4) {
         noText = (tds[0].textContent || '').trim();
@@ -21149,7 +21149,807 @@ function renderPenilaianKokurikuler(container) {
         if ((tds[1].textContent || '').trim() === ':') {
           labelCell = tds[0];
         } else {
-          no
+          noText = (tds[0].textContent || '').trim();
+          labelCell = tds[1];
+        }
+      } else {
+        labelCell = tds[0];
+      }
+
+      const numOnly = noText.replace(/[^0-9]/g, '');
+      const lblRaw = (labelCell ? labelCell.textContent : '').replace(/\s+/g, ' ').trim();
+      const lblLow = lblRaw.toLowerCase();
+
+      // Baris No. 8 — Alamat Murid (Dusun, RT/RW, Desa)
+      if (numOnly === '8' || (/alamat/.test(lblLow) && /(peserta\s+didik|siswa|murid)/.test(lblLow) && !/orang\s+tua|wali/.test(lblLow))) {
+        setLabelTextSafe(labelCell, 'Alamat Murid');
+        setTdValuePreserveColon(valCell, formatAlamatMuridNo8(st));
+        return;
+      }
+
+      // Baris No. 9 — Kecamatan (nama kecamatan saja tanpa duplikasi desa/prefix)
+      if (numOnly === '9' || /^kecamatan\b/.test(lblLow)) {
+        setLabelTextSafe(labelCell, 'Kecamatan');
+        setTdValuePreserveColon(valCell, formatKecamatanBare(st.kecamatan));
+        return;
+      }
+
+      // Baris No. 12 — Alamat Orang Tua (lengkap: Dusun, RT/RW, Desa, Kecamatan, Kabupaten/Kota)
+      if (numOnly === '12' || (/alamat/.test(lblLow) && /orang\s+tua/.test(lblLow))) {
+        setTdValuePreserveColon(valCell, formatAlamatOrtuNo12(st));
+        return;
+      }
+
+      // Baris No. 16 — Alamat Wali Murid
+      if (numOnly === '16' || (/alamat/.test(lblLow) && /wali/.test(lblLow))) {
+        setLabelTextSafe(labelCell, 'Alamat Wali Murid');
+        setTdValuePreserveColon(valCell, formatAlamatWaliNo12(st));
+        return;
+      }
+    });
+  }
+
+  function patchAllKetDiriSheets(root) {
+    const scope = root || document;
+    const sheets = Array.from(scope.querySelectorAll('#print-sec-ketdiri, .a4-sheet')).filter(isKetDiriSheet);
+    const singleFallback = sheets.length === 1;
+    sheets.forEach(sheet => patchSingleKetDiriSheet(sheet, singleFallback));
+  }
+
+  /* =========================================================================
+     4. PENERAPAN STANDARISASI ISTILAH "MURID" (SESUAI EYD) PADA DOM
+     ========================================================================= */
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'CODE', 'PRE']);
+
+  function hasPreviousInlineContent(textNode) {
+    let prev = textNode.previousSibling;
+    while (prev) {
+      if (prev.nodeType === Node.TEXT_NODE && prev.nodeValue.trim() !== '') return true;
+      if (prev.nodeType === Node.ELEMENT_NODE) {
+        const tag = prev.tagName;
+        if (tag === 'BR' || tag === 'HR' || tag === 'DIV' || tag === 'P') return false;
+        if ((prev.textContent || '').trim() !== '') return true;
+      }
+      prev = prev.previousSibling;
+    }
+    return false;
+  }
+
+  function applyMuridTermEYD(root) {
+    const targetRoot = root || document.body;
+    if (!targetRoot) return;
+
+    const walker = document.createTreeWalker(
+      targetRoot,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node) {
+          if (!node || !node.nodeValue || !/(?:peserta\s+didik|siswa)/i.test(node.nodeValue)) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          const parent = node.parentElement;
+          if (!parent || SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+          if (parent.isContentEditable) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      }
+    );
+
+    const nodesToUpdate = [];
+    let current = walker.nextNode();
+    while (current) {
+      nodesToUpdate.push(current);
+      current = walker.nextNode();
+    }
+
+    nodesToUpdate.forEach(node => {
+      const orig = node.nodeValue;
+      const updated = replaceSiswaWithMuridEYD(orig, hasPreviousInlineContent(node));
+      if (updated !== orig) {
+        node.nodeValue = updated;
+      }
+    });
+
+    // Perbarui atribut placeholder & title yang masih memakai "siswa" / "peserta didik"
+    targetRoot.querySelectorAll('input[placeholder], textarea[placeholder], [title]').forEach(el => {
+      if (el.hasAttribute('placeholder')) {
+        const ph = el.getAttribute('placeholder') || '';
+        if (/(?:peserta\s+didik|siswa)/i.test(ph)) {
+          const nextPh = replaceSiswaWithMuridEYD(ph, false);
+          if (nextPh !== ph) el.setAttribute('placeholder', nextPh);
+        }
+      }
+      if (el.hasAttribute('title')) {
+        const tt = el.getAttribute('title') || '';
+        if (/(?:peserta\s+didik|siswa)/i.test(tt)) {
+          const nextTt = replaceSiswaWithMuridEYD(tt, false);
+          if (nextTt !== tt) el.setAttribute('title', nextTt);
+        }
+      }
+    });
+  }
+
+  /* =========================================================================
+     5. EKSEKUSI OTOMATIS SAAT NAVIGASI, CETAK, DAN PERUBAHAN DOM
+     ========================================================================= */
+  let IS_PATCHING = false;
+  let patchTimer = null;
+
+  function runKetDiriAndMuridPatch(root) {
+    if (IS_PATCHING) return;
+    IS_PATCHING = true;
+    try {
+      patchAllKetDiriSheets(root || document);
+      applyMuridTermEYD(root || document.body);
+    } catch (err) {
+      console.warn('Patch KetDiri & Murid EYD warning:', err);
+    } finally {
+      IS_PATCHING = false;
+    }
+  }
+
+  function scheduleKetDiriPatch() {
+    clearTimeout(patchTimer);
+    patchTimer = setTimeout(() => runKetDiriAndMuridPatch(document.body), 45);
+  }
+
+  ['navigate', 'renderIdentitasRapor', 'renderKeteranganDiriMurid', 'renderCetakMasal', 'triggerCleanPrint'].forEach(fnName => {
+    if (typeof window[fnName] === 'function') {
+      const _orig = window[fnName];
+      window[fnName] = function() {
+        const res = _orig.apply(this, arguments);
+        runKetDiriAndMuridPatch(document.body);
+        return res;
+      };
+    }
+  });
+
+  if (typeof window.print === 'function') {
+    const _origPrint = window.print;
+    window.print = function() {
+      runKetDiriAndMuridPatch(document.body);
+      return _origPrint.apply(window, arguments);
+    };
+  }
+  window.addEventListener('beforeprint', () => runKetDiriAndMuridPatch(document.body));
+
+  const domObserver = new MutationObserver(() => {
+    if (IS_PATCHING) return;
+    scheduleKetDiriPatch();
+  });
+
+  if (document.body) {
+    domObserver.observe(document.body, { childList: true, subtree: true });
+    scheduleKetDiriPatch();
+  } else {
+    document.addEventListener('DOMContentLoaded', () => {
+      domObserver.observe(document.body, { childList: true, subtree: true });
+      runKetDiriAndMuridPatch(document.body);
+    });
+  }
+})();
+</script>
+<!-- =========================================================================
+     PATCH MENU 9: TEMPLATE, EXPORT & IMPORT EXCEL (KEHADIRAN & CATATAN)
+     Kompatibel penuh dengan RAPOR KMPM SMP Pro v14.6 + Supabase Sync
+     ========================================================================= -->
+<script>
+(function() {
+  if (window.__PATCH_KEHADIRAN_EXCEL_V1__) return;
+  window.__PATCH_KEHADIRAN_EXCEL_V1__ = true;
+
+  /* -------------------------------------------------------------------------
+     1. HELPER INTERNAL (SCOPE KELAS, FORMAT SEL & SANITASI ANGKA)
+     ------------------------------------------------------------------------- */
+  function getKehadiranTargetStudents(scope) {
+    const isAdmin = !!(CURRENT_USER && CURRENT_USER.role === 'admin');
+    const effScope = (scope === 'semua' && isAdmin) ? 'semua' : 'kelas';
+    if (effScope === 'semua') {
+      const clsOrder = new Map(getClassesList().map((c, idx) => [c.nama, idx]));
+      return [...(APP_STATE.students || [])].sort((a, b) => {
+        const oa = clsOrder.has(a.kelas) ? clsOrder.get(a.kelas) : 999;
+        const ob = clsOrder.has(b.kelas) ? clsOrder.get(b.kelas) : 999;
+        if (oa !== ob) return oa - ob;
+        return String(a.nama || '').localeCompare(String(b.nama || ''), 'id');
+      });
+    }
+    return getActiveClassStudents();
+  }
+
+  function forceTextColumns(ws, totalRows, colIndices, startRow = 1) {
+    for (let r = startRow; r < totalRows; r++) {
+      colIndices.forEach(c => {
+        const addr = XLSX.utils.encode_cell({ r, c });
+        if (ws[addr] && ws[addr].v !== '' && ws[addr].v !== null && ws[addr].v !== undefined) {
+          ws[addr].t = 's';
+          ws[addr].v = String(ws[addr].v);
+        }
+      });
+    }
+  }
+
+  function sanitizeNonNegInt(rawVal) {
+    if (rawVal === undefined || rawVal === null) return 0;
+    const s = String(rawVal).trim();
+    if (!s || s === '-') return 0;
+    const cleaned = s.replace(',', '.').replace(/[^0-9.-]/g, '');
+    const num = Number(cleaned);
+    if (isNaN(num) || num < 0) return 0;
+    return Math.round(num);
+  }
+
+  function normHdrKey(raw) {
+    return String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function findKehadiranHeaderRow(rows) {
+    const maxScan = Math.min(rows.length, 6);
+    for (let i = 0; i < maxScan; i++) {
+      const row = Array.isArray(rows[i]) ? rows[i].map(normHdrKey) : [];
+      const hasId = row.some(h => ['nis', 'nisn', 'namamurid', 'namasiswa', 'nama', 'namalengkap', 'namapesertadidik'].includes(h));
+      const hasField = row.some(h => ['sakit', 'izin', 'ijin', 'alpha', 'alpa', 'catatanwalikelas', 'catatan', 'keputusan', 'keputusansem2'].includes(h));
+      if (hasId && hasField) return i;
+    }
+    return 0;
+  }
+
+  /* -------------------------------------------------------------------------
+     2. DOWNLOAD TEMPLATE EXCEL (.xlsx) — PRE-FILLED DATA MURID + PANDUAN
+     ------------------------------------------------------------------------- */
+  window.downloadTemplateKehadiranExcel = function(scope = 'kelas') {
+    if (typeof XLSX === 'undefined') {
+      showToast('Library Excel (SheetJS) belum siap. Periksa koneksi internet.', 'error');
+      return;
+    }
+    if (typeof collectVisibleInputsIntoState === 'function') {
+      collectVisibleInputsIntoState();
+    }
+
+    const isAdmin = !!(CURRENT_USER && CURRENT_USER.role === 'admin');
+    const effScope = (scope === 'semua' && isAdmin) ? 'semua' : 'kelas';
+    const sKey = getActiveSemesterNum();
+    const activeCls = getActiveClassObj();
+    const dispCls = formatKelasDisplayLabel(activeCls.nama);
+    const students = getKehadiranTargetStudents(effScope);
+
+    const headers = [
+      'No',
+      'Kelas',
+      'NIS',
+      'NISN',
+      'Nama Murid',
+      'Sakit',
+      'Izin',
+      'Alpha',
+      'Catatan Wali Kelas',
+      'Keputusan (Sem 2)'
+    ];
+
+    let dataRows = [];
+    if (students.length > 0) {
+      dataRows = students.map((st, idx) => {
+        const jenjang = getStudentJenjang(st);
+        const defKep = getDefaultKeputusanByJenjang(jenjang);
+        return [
+          idx + 1,
+          st.kelas || activeCls.nama,
+          st.nis || '',
+          st.nisn || '',
+          st.nama || '',
+          0,
+          0,
+          0,
+          '',
+          defKep
+        ];
+      });
+    } else {
+      dataRows = [[
+        1,
+        activeCls.nama,
+        '4444',
+        '1010101010',
+        'Contoh Nama Murid',
+        0,
+        0,
+        0,
+        '',
+        getDefaultKeputusanByJenjang(activeCls.jenjang)
+      ]];
+    }
+
+    const aoa = [headers, ...dataRows];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 5 },   // No
+      { wch: 10 },  // Kelas
+      { wch: 14 },  // NIS
+      { wch: 16 },  // NISN
+      { wch: 30 },  // Nama Murid
+      { wch: 9 },   // Sakit
+      { wch: 9 },   // Izin
+      { wch: 9 },   // Alpha
+      { wch: 48 },  // Catatan Wali Kelas
+      { wch: 24 }   // Keputusan (Sem 2)
+    ];
+    // Kunci NIS & NISN sebagai teks agar angka 0 di depan tidak hilang
+    forceTextColumns(ws, aoa.length, [2, 3], 1);
+
+    const panduanAoa = [
+      ['PANDUAN PENGISIAN TEMPLATE KEHADIRAN & CATATAN WALI KELAS'],
+      ['Sekolah', APP_STATE.sekolah.nama || '-'],
+      ['Tahun Pelajaran', APP_STATE.periodik.tahunPelajaran || '-'],
+      ['Semester Aktif', APP_STATE.periodik.semester || `Semester ${sKey}`],
+      ['Cakupan Data', effScope === 'semua' ? `Semua Kelas (${students.length} Murid)` : `Kelas ${dispCls} (${students.length} Murid)`],
+      [''],
+      ['Kolom', 'Keterangan & Aturan Pengisian'],
+      ['No / Kelas / NIS / NISN / Nama Murid', 'JANGAN DIUBAH. Digunakan oleh sistem untuk mencocokkan data murid secara akurat saat impor.'],
+      ['Sakit', 'Isi angka bulat jumlah hari sakit (0 atau lebih). Sel kosong dianggap 0.'],
+      ['Izin', 'Isi angka bulat jumlah hari izin (0 atau lebih). Sel kosong dianggap 0.'],
+      ['Alpha', 'Isi angka bulat jumlah hari tanpa keterangan/alpa (0 atau lebih). Sel kosong dianggap 0.'],
+      ['Catatan Wali Kelas', 'OPSIONAL. Jika diisi, sistem menyimpannya sebagai catatan manual. Jika dikosongkan, sistem mempertahankan catatan lama atau menyusun catatan otomatis dari nilai & kehadiran.'],
+      ['Keputusan (Sem 2)', 'Contoh: "Naik ke Kelas VIII", "Naik ke Kelas IX", "Tinggal di Kelas VII", "Lulus", atau "Tidak Lulus".'],
+      [''],
+      ['Cara Mengunggah Kembali:', 'Simpan file (.xlsx) ini, buka Menu 9 (Kehadiran & Catatan), lalu klik tombol "Import (.xlsx)".']
+    ];
+    const wsPanduan = XLSX.utils.aoa_to_sheet(panduanAoa);
+    wsPanduan['!cols'] = [{ wch: 34 }, { wch: 78 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Template_Kehadiran');
+    XLSX.utils.book_append_sheet(wb, wsPanduan, 'Panduan_Pengisian');
+
+    const safeCls = effScope === 'semua'
+      ? 'Semua_Kelas'
+      : String(dispCls || activeCls.nama).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `Template_Kehadiran_Catatan_${safeCls}_Sem${sKey}.xlsx`;
+    XLSX.writeFile(wb, filename);
+
+    showToast(
+      effScope === 'semua'
+        ? `Template Excel Kehadiran & Catatan untuk semua kelas (${students.length} murid) berhasil diunduh!`
+        : `Template Excel Kehadiran & Catatan Kelas ${dispCls} (${students.length} murid) berhasil diunduh!`
+    );
+  };
+
+  /* -------------------------------------------------------------------------
+     3. EXPORT DATA EXCEL (.xlsx) — REKAP LENGKAP & BISA DIIMPOR ULANG
+     ------------------------------------------------------------------------- */
+  window.exportKehadiranExcel = function(scope = 'kelas') {
+    if (typeof XLSX === 'undefined') {
+      showToast('Library Excel (SheetJS) belum siap. Periksa koneksi internet.', 'error');
+      return;
+    }
+    if (typeof collectVisibleInputsIntoState === 'function') {
+      collectVisibleInputsIntoState();
+    }
+
+    const isAdmin = !!(CURRENT_USER && CURRENT_USER.role === 'admin');
+    const effScope = (scope === 'semua' && isAdmin) ? 'semua' : 'kelas';
+    const sKey = getActiveSemesterNum();
+    const b = getSemesterBundle(sKey);
+    const activeCls = getActiveClassObj();
+    const dispCls = formatKelasDisplayLabel(activeCls.nama);
+    const wali = getActiveWaliInfo();
+    const students = getKehadiranTargetStudents(effScope);
+
+    const headers = [
+      'No',
+      'Kelas',
+      'NIS',
+      'NISN',
+      'Nama Murid',
+      'Sakit',
+      'Izin',
+      'Alpha',
+      'Total Absen',
+      'Catatan Wali Kelas',
+      'Status Catatan',
+      'Keputusan (Sem 2)'
+    ];
+
+    let sumSakit = 0;
+    let sumIzin = 0;
+    let sumAlpha = 0;
+    let nihilCount = 0;
+    let catatanFilledCount = 0;
+
+    const dataRows = students.map((st, idx) => {
+      const defKep = getDefaultKeputusanByJenjang(getStudentJenjang(st));
+      const h = (b.kehadiran && b.kehadiran[st.id])
+        ? b.kehadiran[st.id]
+        : { sakit: 0, izin: 0, alpha: 0, catatan: '', keputusan: defKep };
+      const sakit = sanitizeNonNegInt(h.sakit);
+      const izin = sanitizeNonNegInt(h.izin);
+      const alpha = sanitizeNonNegInt(h.alpha);
+      const tot = sakit + izin + alpha;
+      const cat = String(h.catatan || '').trim();
+      const statusCat = cat ? (h.manualCatatan ? 'Manual' : 'Otomatis') : 'Kosong';
+
+      sumSakit += sakit;
+      sumIzin += izin;
+      sumAlpha += alpha;
+      if (tot === 0) nihilCount++;
+      if (cat) catatanFilledCount++;
+
+      return [
+        idx + 1,
+        st.kelas || activeCls.nama,
+        st.nis || '',
+        st.nisn || '',
+        st.nama || '',
+        sakit,
+        izin,
+        alpha,
+        tot,
+        cat,
+        statusCat,
+        String(h.keputusan || defKep)
+      ];
+    });
+
+    const summaryRow = [
+      '',
+      '',
+      '',
+      '',
+      'TOTAL',
+      sumSakit,
+      sumIzin,
+      sumAlpha,
+      sumSakit + sumIzin + sumAlpha,
+      `Catatan terisi: ${catatanFilledCount}/${students.length} murid`,
+      '',
+      ''
+    ];
+
+    const aoa = [headers, ...dataRows, [], summaryRow];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 5 },   // No
+      { wch: 10 },  // Kelas
+      { wch: 14 },  // NIS
+      { wch: 16 },  // NISN
+      { wch: 30 },  // Nama Murid
+      { wch: 9 },   // Sakit
+      { wch: 9 },   // Izin
+      { wch: 9 },   // Alpha
+      { wch: 12 },  // Total Absen
+      { wch: 50 },  // Catatan Wali Kelas
+      { wch: 14 },  // Status Catatan
+      { wch: 24 }   // Keputusan (Sem 2)
+    ];
+    forceTextColumns(ws, 1 + dataRows.length, [2, 3], 1);
+
+    const tglStr = new Date().toISOString().slice(0, 10);
+    const ringkasanAoa = [
+      ['RINGKASAN REKAP KEHADIRAN & CATATAN WALI KELAS'],
+      ['Sekolah', APP_STATE.sekolah.nama || '-'],
+      ['Tahun Pelajaran', APP_STATE.periodik.tahunPelajaran || '-'],
+      ['Semester', APP_STATE.periodik.semester || `Semester ${sKey}`],
+      ['Kelas / Cakupan', effScope === 'semua' ? 'Semua Kelas' : `Kelas ${dispCls}`],
+      ['Wali Kelas', effScope === 'semua' ? '-' : (wali.nama || '-')],
+      ['Tanggal Export', tglStr],
+      [''],
+      ['Indikator', 'Jumlah'],
+      ['Total Murid', students.length],
+      ['Total Hari Sakit', sumSakit],
+      ['Total Hari Izin', sumIzin],
+      ['Total Hari Alpha (Tanpa Keterangan)', sumAlpha],
+      ['Total Seluruh Ketidakhadiran', sumSakit + sumIzin + sumAlpha],
+      ['Murid Kehadiran Penuh (Nihil Absen)', nihilCount],
+      ['Murid dengan Catatan Terisi', `${catatanFilledCount} / ${students.length}`]
+    ];
+    const wsRingkasan = XLSX.utils.aoa_to_sheet(ringkasanAoa);
+    wsRingkasan['!cols'] = [{ wch: 36 }, { wch: 32 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Kehadiran_dan_Catatan');
+    XLSX.utils.book_append_sheet(wb, wsRingkasan, 'Ringkasan_Kelas');
+
+    const safeCls = effScope === 'semua'
+      ? 'Semua_Kelas'
+      : String(dispCls || activeCls.nama).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `Rekap_Kehadiran_Catatan_${safeCls}_Sem${sKey}_${tglStr}.xlsx`;
+    XLSX.writeFile(wb, filename);
+
+    showToast(
+      effScope === 'semua'
+        ? `Export Excel Kehadiran & Catatan semua kelas (${students.length} murid) berhasil!`
+        : `Export Excel Kehadiran & Catatan Kelas ${dispCls} berhasil diunduh!`
+    );
+  };
+
+  /* -------------------------------------------------------------------------
+     4. IMPORT EXCEL (.xlsx / .xls / .csv) — VALIDASI + AUTO-CATATAN + CLOUD SYNC
+     ------------------------------------------------------------------------- */
+  window.importKehadiranExcel = function(event) {
+    const file = event && event.target && event.target.files ? event.target.files[0] : null;
+    if (!file) return;
+
+    const resetInput = () => {
+      if (event && event.target) event.target.value = '';
+    };
+
+    if (typeof XLSX === 'undefined') {
+      showToast('Library Excel (SheetJS) belum siap.', 'error');
+      resetInput();
+      return;
+    }
+
+    const isAdmin = !!(CURRENT_USER && CURRENT_USER.role === 'admin');
+    if (!isAdmin && isClassLocked()) {
+      showToast('Kelas sedang dikunci (Final). Buka kunci kelas terlebih dahulu sebelum mengimpor data.', 'error');
+      resetInput();
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+        if (!rows || rows.length < 2) {
+          showToast('File Excel kosong atau tidak memiliki baris data murid.', 'error');
+          resetInput();
+          return;
+        }
+
+        const hdrIdx = findKehadiranHeaderRow(rows);
+        const headerRow = (rows[hdrIdx] || []).map(normHdrKey);
+
+        const findCol = (candidates, fallback = -1) => {
+          for (const c of candidates) {
+            const idx = headerRow.findIndex(h => h === c);
+            if (idx !== -1) return idx;
+          }
+          for (const c of candidates) {
+            const idx = headerRow.findIndex(h => h && h.includes(c));
+            if (idx !== -1) return idx;
+          }
+          return fallback;
+        };
+
+        const kelasCol = findCol(['kelas', 'rombel'], -1);
+        const nisCol = findCol(['nis', 'noinduk', 'nomorinduk'], -1);
+        const nisnCol = findCol(['nisn'], -1);
+        const namaCol = findCol(['namamurid', 'namasiswa', 'namapesertadidik', 'namalengkap', 'nama'], -1);
+        const sakitCol = findCol(['sakit', 'harisakit', 's'], -1);
+        const izinCol = findCol(['izin', 'ijin', 'hariizin', 'i'], -1);
+        const alphaCol = findCol(['alpha', 'alpa', 'tanpaketerangan', 'tk', 'a'], -1);
+        const catatanCol = findCol(['catatanwalikelas', 'catatanwali', 'catatan', 'komentarwalikelas'], -1);
+        const keputusanCol = findCol(['keputusansem2', 'keputusankenaikan', 'keputusankenaikankelas', 'keputusan', 'statuskenaikan'], -1);
+
+        if (nisCol === -1 && nisnCol === -1 && namaCol === -1) {
+          showToast('Kolom identitas murid (NIS / NISN / Nama Murid) tidak ditemukan pada file Excel.', 'error');
+          resetInput();
+          return;
+        }
+        if (sakitCol === -1 && izinCol === -1 && alphaCol === -1 && catatanCol === -1 && keputusanCol === -1) {
+          showToast('Kolom Kehadiran (Sakit/Izin/Alpha) atau Catatan tidak ditemukan pada file Excel.', 'error');
+          resetInput();
+          return;
+        }
+
+        const sKey = getActiveSemesterNum();
+        const b = getSemesterBundle(sKey);
+        if (!b.kehadiran) b.kehadiran = {};
+
+        const activePool = getActiveClassStudents();
+        const allPool = APP_STATE.students || [];
+
+        let updatedCount = 0;
+        let autoCatatanRefreshed = 0;
+        let lockedSkipped = 0;
+        const unmatchedList = [];
+
+        for (let r = hdrIdx + 1; r < rows.length; r++) {
+          const row = rows[r];
+          if (!Array.isArray(row) || row.every(v => String(v ?? '').trim() === '')) continue;
+
+          const rawNama = namaCol !== -1 ? cleanExcelCellString(row[namaCol], 'nama') : '';
+          const rawNis = nisCol !== -1 ? cleanExcelCellString(row[nisCol], 'nis') : '';
+          const rawNisn = nisnCol !== -1 ? cleanExcelCellString(row[nisnCol], 'nisn') : '';
+          const rawKelas = kelasCol !== -1 ? String(row[kelasCol] || '').trim() : '';
+
+          // Abaikan baris ringkasan/footer hasil export (TOTAL / JUMLAH / RATA-RATA)
+          const upperNama = rawNama.toUpperCase();
+          const upperNo = String(row[0] || '').trim().toUpperCase();
+          if (['TOTAL', 'JUMLAH', 'RATA-RATA', 'RATA RATA'].includes(upperNama) ||
+              ['TOTAL', 'JUMLAH'].includes(upperNo)) {
+            continue;
+          }
+          if (!rawNama && !rawNis && !rawNisn) continue;
+
+          const inc = { nis: rawNis, nisn: rawNisn, nama: rawNama };
+          let st = findStudentInPoolSmart(inc, activePool, -1, false);
+
+          // Khusus Admin: izinkan impor lintas kelas jika file berasal dari Template/Export Semua Kelas
+          if (!st && isAdmin) {
+            const scopedPool = rawKelas
+              ? allPool.filter(s => String(s.kelas || '').trim().toLowerCase() === rawKelas.toLowerCase())
+              : allPool;
+            st = findStudentInPoolSmart(inc, scopedPool.length ? scopedPool : allPool, -1, false);
+          }
+
+          if (!st) {
+            unmatchedList.push(rawNama || rawNis || rawNisn || `Baris ${r + 1}`);
+            continue;
+          }
+
+          if (isClassLocked(st.kelas)) {
+            lockedSkipped++;
+            continue;
+          }
+
+          const defKep = getDefaultKeputusanByJenjang(getStudentJenjang(st));
+          if (!b.kehadiran[st.id]) {
+            b.kehadiran[st.id] = { sakit: 0, izin: 0, alpha: 0, catatan: '', keputusan: defKep };
+          }
+          const rec = b.kehadiran[st.id];
+
+          if (sakitCol !== -1) rec.sakit = sanitizeNonNegInt(row[sakitCol]);
+          if (izinCol !== -1) rec.izin = sanitizeNonNegInt(row[izinCol]);
+          if (alphaCol !== -1) rec.alpha = sanitizeNonNegInt(row[alphaCol]);
+
+          if (keputusanCol !== -1) {
+            const kepVal = String(row[keputusanCol] ?? '').trim();
+            if (kepVal) rec.keputusan = kepVal;
+            else if (!rec.keputusan) rec.keputusan = defKep;
+          }
+
+          if (catatanCol !== -1) {
+            const catVal = String(row[catatanCol] ?? '').trim();
+            if (catVal) {
+              const prevSame = String(rec.catatan || '').trim() === catVal;
+              rec.catatan = catVal;
+              if (!prevSame || rec.catatanMode !== 'auto') {
+                rec.manualCatatan = true;
+                rec.catatanMode = 'manual';
+              }
+            } else if ((!rec.catatan || rec.catatanMode === 'auto') && typeof window.buildAutoWaliCatatan === 'function') {
+              // Kolom catatan di Excel kosong & belum diedit manual -> perbarui otomatis sesuai S/I/A baru
+              const autoTxt = window.buildAutoWaliCatatan(st.id, sKey);
+              if (autoTxt) {
+                rec.catatan = autoTxt;
+                rec.manualCatatan = false;
+                rec.catatanMode = 'auto';
+                autoCatatanRefreshed++;
+              }
+            }
+          }
+
+          DIRTY_KEYS.add(`sem.${sKey}.kehadiran.${st.id}`);
+          updatedCount++;
+        }
+
+        syncActiveSemesterPointers();
+        saveState();
+        navigate('kehadiran');
+
+        if (updatedCount > 0 && unmatchedList.length === 0 && lockedSkipped === 0) {
+          showToast(
+            `${updatedCount} data Kehadiran & Catatan murid berhasil diimpor!` +
+            (autoCatatanRefreshed > 0 ? ` (${autoCatatanRefreshed} catatan otomatis ikut disegarkan)` : '')
+          );
+        } else {
+          const bodyHtml = `
+            <div class="space-y-3 text-xs">
+              <div class="grid grid-cols-3 gap-2 text-center">
+                <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <div class="text-lg font-extrabold text-emerald-700">${updatedCount}</div>
+                  <div class="text-[11px] font-semibold text-emerald-900">Berhasil Diimpor</div>
+                </div>
+                <div class="p-3 rounded-xl bg-sky-50 border border-sky-200">
+                  <div class="text-lg font-extrabold text-sky-700">${autoCatatanRefreshed}</div>
+                  <div class="text-[11px] font-semibold text-sky-900">Catatan Auto Disegarkan</div>
+                </div>
+                <div class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                  <div class="text-lg font-extrabold text-amber-700">${unmatchedList.length + lockedSkipped}</div>
+                  <div class="text-[11px] font-semibold text-amber-900">Baris Dilewati</div>
+                </div>
+              </div>
+              ${lockedSkipped > 0 ? `
+                <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800">
+                  <i class="fa-solid fa-lock mr-1"></i> <strong>${lockedSkipped} murid</strong> dilewati karena kelasnya sedang dalam status <strong>Dikunci (Final)</strong>.
+                </div>
+              ` : ''}
+              ${unmatchedList.length > 0 ? `
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div class="font-bold text-slate-800">Data tidak cocok dengan daftar murid (${unmatchedList.length}):</div>
+                  <div class="max-h-32 overflow-y-auto text-[11px] text-slate-600 leading-relaxed">
+                    ${unmatchedList.slice(0, 30).map(n => `<span class="inline-block px-2 py-0.5 mr-1 mb-1 rounded bg-white border border-slate-200">${escapeHtml(n)}</span>`).join('')}
+                    ${unmatchedList.length > 30 ? `<span class="italic text-slate-400">...dan ${unmatchedList.length - 30} lainnya</span>` : ''}
+                  </div>
+                  <p class="text-[10.5px] text-slate-500">Pastikan Anda mengimpor file yang sesuai dengan <strong>Kelas Aktif</strong> dan tidak mengubah kolom NIS/NISN/Nama.</p>
+                </div>
+              ` : ''}
+            </div>
+          `;
+          openModal('Ringkasan Import Excel — Kehadiran & Catatan', bodyHtml);
+        }
+      } catch (err) {
+        console.error('Import Kehadiran Excel error:', err);
+        showToast('Gagal membaca file Excel Kehadiran & Catatan. Pastikan format .xlsx / .xls valid.', 'error');
+      } finally {
+        resetInput();
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  /* -------------------------------------------------------------------------
+     5. INJEKSI UI TOOLBAR EXCEL KE MENU 9 (NON-DESTRUKTIF)
+     ------------------------------------------------------------------------- */
+  function injectKehadiranExcelToolbar(container) {
+    if (!container || document.getElementById('kehadiran_excel_toolbar')) return;
+
+    const isAdmin = !!(CURRENT_USER && CURRENT_USER.role === 'admin');
+    const locked = isClassLocked();
+    const dispCls = formatKelasDisplayLabel(getActiveClassName());
+
+    const bar = document.createElement('div');
+    bar.id = 'kehadiran_excel_toolbar';
+    bar.className = 'mb-4 p-3.5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs';
+    bar.innerHTML = `
+      <div class="flex items-start gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+          <i class="fa-solid fa-file-excel text-sm"></i>
+        </div>
+        <div>
+          <div class="font-extrabold text-slate-800">Input Cepat via Excel — Kelas ${escapeHtml(dispCls)} (Semester ${getActiveSemesterNum()})</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">
+            Unduh <strong>Template</strong> (sudah berisi daftar murid), isi Sakit/Izin/Alpha &amp; Catatan secara offline di Excel, lalu unggah via <strong>Import (.xlsx)</strong>.
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="downloadTemplateKehadiranExcel('kelas')" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-bold flex items-center gap-1.5 transition" title="Unduh Template Excel siap isi untuk Kelas ${escapeHtml(dispCls)}">
+          <i class="fa-solid fa-file-arrow-down text-blue-600"></i> Template (.xlsx)
+        </button>
+
+        <button type="button" onclick="exportKehadiranExcel('kelas')" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition" title="Ekspor Rekap Kehadiran &amp; Catatan Kelas ${escapeHtml(dispCls)}">
+          <i class="fa-solid fa-file-excel"></i> Export (.xlsx)
+        </button>
+
+        <label class="${locked && !isAdmin ? 'opacity-50 pointer-events-none' : 'cursor-pointer'} px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition" title="${locked && !isAdmin ? 'Kelas sedang dikunci (Final)' : 'Impor data Kehadiran &amp; Catatan dari file Excel'}">
+          <i class="fa-solid fa-file-import"></i> Import (.xlsx)
+          <input type="file" accept=".xlsx,.xls,.csv" class="hidden" ${locked && !isAdmin ? 'disabled' : ''} onchange="importKehadiranExcel(event)">
+        </label>
+
+        ${isAdmin ? `
+          <div class="h-5 w-px bg-slate-200 hidden sm:block"></div>
+          <button type="button" onclick="downloadTemplateKehadiranExcel('semua')" class="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold flex items-center gap-1.5 transition" title="Khusus Admin: Unduh Template seluruh kelas dalam 1 file Excel">
+            <i class="fa-solid fa-layer-group"></i> Template Semua Kelas
+          </button>
+          <button type="button" onclick="exportKehadiranExcel('semua')" class="px-2.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold flex items-center gap-1.5 transition" title="Khusus Admin: Ekspor Rekap seluruh kelas dalam 1 file Excel">
+            <i class="fa-solid fa-download"></i> Export Semua Kelas
+          </button>
+        ` : ''}
+      </div>
+    `;
+
+    // Letakkan rapi tepat di bawah banner Catatan Otomatis (atau di paling atas jika banner belum ada)
+    const autoBanner = document.getElementById('wali_auto_catatan_banner');
+    if (autoBanner && autoBanner.parentNode === container) {
+      autoBanner.insertAdjacentElement('afterend', bar);
+    } else {
+      container.insertBefore(bar, container.firstChild);
+    }
+  }
+
+  // Bungkus fungsi renderKehadiran yang sudah ada agar fitur lama 100% utuh
+  if (typeof window.renderKehadiran === 'function') {
+    const _origRenderKehadiranWithExcel = window.renderKehadiran;
+    window.renderKehadiran = function(container) {
+      _origRenderKehadiranWithExcel(container);
+      injectKehadiranExcelToolbar(container);
+    };
+  }
+})();
+</script>
 </body>
- </script>
 </html>
