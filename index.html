@@ -23096,5 +23096,1144 @@ function patchSingleKetDiriSheet(sheetEl, singleFallback) {
   }
 })();
 </script>
+  <!-- =========================================================================
+     PATCH CETAK RAPOR v4: PAGINASI A4 RAPI, FULL HALAMAN, ANTI-POTONG KOLOM
+     & FOOTER TERKUNCI DI PALING BAWAH SETIAP HALAMAN (SINGLE & CETAK MASAL)
+     Tempelkan blok ini tepat di atas tag </body>
+     ========================================================================= -->
+<style id="patch-kmpm-a4-paginator-v4">
+  /* Margin A4 Portrait rapi & lega untuk jilid kiri */
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm 10mm 18mm !important;
+  }
+
+  /* Sembunyikan sumber mentah saat pratinjau terpaginasi aktif */
+  .kmpm-raw-hidden {
+    display: none !important;
+  }
+
+  /* Wadah halaman A4 fisik (layar = persis hasil cetak) */
+  #kmpm-paged-preview {
+    width: 100%;
+    padding-bottom: 16px;
+  }
+
+  .kmpm-real-page {
+    width: 210mm;
+    height: 297mm;
+    min-height: 297mm;
+    max-height: 297mm;
+    padding: 12mm 14mm 10mm 18mm;
+    margin: 0 auto 20px auto;
+    background: #ffffff;
+    color: #000000;
+    box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.16);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    font-size: 9pt;
+    line-height: 1.32;
+  }
+
+  .kmpm-real-page.is-rk-page {
+    font-family: Arial, Calibri, "Segoe UI", sans-serif;
+    font-size: 8.8pt;
+    line-height: 1.30;
+  }
+
+  .kmpm-page-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+  }
+
+  /* Footer selalu terkunci di paling bawah halaman */
+  .kmpm-page-footer {
+    flex: 0 0 auto;
+    width: 100%;
+    border-top: 1px solid #000000;
+    padding-top: 3px;
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 7.4pt;
+    line-height: 1.25;
+    color: #1e293b;
+    background: #ffffff;
+    box-sizing: border-box;
+  }
+  .kmpm-page-footer-left {
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .kmpm-page-footer-right {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  /* Header lanjutan kecil pada halaman ke-2+ jika diinginkan rapi */
+  .kmpm-cont-strip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #64748b;
+    padding-bottom: 3px;
+    margin-bottom: 7px;
+    font-size: 7.8pt;
+    color: #334155;
+  }
+  .kmpm-cont-strip strong {
+    color: #000000;
+  }
+
+  /* Tabel data terpaginasi — grid hitam solid, anti potong kolom */
+  table.kmpm-paged-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+    border-top: none !important;
+    border-right: none !important;
+    border-bottom: none !important;
+    border-left: 1px solid #000000 !important;
+    margin: 0 !important;
+    color: #000000;
+    box-sizing: border-box !important;
+  }
+  table.kmpm-paged-table th,
+  table.kmpm-paged-table td {
+    border-top: none !important;
+    border-left: none !important;
+    border-right: 1px solid #000000 !important;
+    border-bottom: 1px solid #000000 !important;
+    padding: 3.5px 5.5px;
+    vertical-align: middle;
+    word-wrap: break-word !important;
+    overflow-wrap: break-word !important;
+    box-sizing: border-box !important;
+    color: #000000;
+  }
+  table.kmpm-paged-table > thead > tr:first-child > th,
+  table.kmpm-paged-table > thead > tr:first-child > td {
+    border-top: 1px solid #000000 !important;
+  }
+  table.kmpm-paged-table:not(:has(thead tr)) > tbody:first-of-type > tr:first-child > td,
+  table.kmpm-paged-table:not(:has(thead tr)) > tbody:first-of-type > tr:first-child > th {
+    border-top: 1px solid #000000 !important;
+  }
+  table.kmpm-paged-table > thead > tr > th {
+    background-color: #f1f5f9 !important;
+    font-weight: 700;
+    text-align: center;
+    line-height: 1.25;
+  }
+  table.kmpm-paged-table.is-umum > thead > tr:last-child > th {
+    border-bottom: 2.5px double #000000 !important;
+  }
+  table.kmpm-paged-table.is-rk > thead > tr > th {
+    background-color: #ecfdf5 !important;
+    color: #064e3b !important;
+  }
+
+  /* Baris kelompok mapel */
+  table.kmpm-paged-table tr.rapor-group-row > td {
+    background-color: #f8fafc !important;
+    font-weight: 700;
+    padding: 3px 5.5px;
+    color: #000000;
+  }
+
+  /* Sel deskripsi capaian — pemisah tengah tetap titik-titik */
+  table.kmpm-paged-table td.capaian-cell {
+    padding: 0 !important;
+    vertical-align: top !important;
+  }
+  .kmpm-paged-doc .capaian-top {
+    padding: 3px 5.5px;
+    text-align: justify;
+    border: none !important;
+    border-bottom: 1px dotted #000000 !important;
+    line-height: inherit;
+    min-height: 16px;
+  }
+  .kmpm-paged-doc .capaian-top.no-bottom {
+    border-bottom: none !important;
+  }
+  .kmpm-paged-doc .capaian-bottom {
+    padding: 3px 5.5px;
+    text-align: justify;
+    border: none !important;
+    line-height: inherit;
+    min-height: 16px;
+  }
+
+  /* Tata letak 2 kolom sejajar: Ketidakhadiran + Catatan Wali Kelas */
+  table.kmpm-split-grid {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    border: none !important;
+    margin: 0 !important;
+  }
+  table.kmpm-split-grid > tbody > tr > td {
+    border: none !important;
+    padding: 0 !important;
+    vertical-align: top !important;
+  }
+  .kmpm-note-outer {
+    border: 1px solid #000000;
+    height: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+  }
+  .kmpm-note-head {
+    text-align: center;
+    font-weight: 700;
+    padding: 3.5px 6px;
+    border-bottom: 2.5px double #000000;
+    background-color: #f1f5f9 !important;
+    line-height: 1.25;
+  }
+  .kmpm-note-body {
+    padding: 5px 7px;
+    text-align: justify;
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    line-height: 1.32;
+  }
+
+  /* Judul bagian Rapor Kekhasan Keislaman di dalam hasil paginasi */
+  .kmpm-rk-section-title {
+    font-size: 9pt;
+    font-weight: 700;
+    margin: 7px 0 3px 0;
+    text-transform: uppercase;
+    color: #000000;
+  }
+  .kmpm-rk-section-title.is-first {
+    margin-top: 0;
+  }
+  .kmpm-rk-sub-label {
+    font-size: 8.5pt;
+    font-weight: 700;
+    margin: 5px 0 2.5px 0;
+    color: #000000;
+  }
+
+  /* Kop & identitas tetap tanpa garis tabel */
+  .kmpm-paged-doc table.rapor-identitas-box,
+  .kmpm-paged-doc table.rapor-identitas-box td,
+  .kmpm-paged-doc table.rk-identitas-table,
+  .kmpm-paged-doc table.rk-identitas-table td,
+  .kmpm-paged-doc table.kmpm-ttd-table,
+  .kmpm-paged-doc table.kmpm-ttd-table td {
+    border: none !important;
+  }
+  .kmpm-paged-doc table.kmpm-ttd-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+
+  /* Jarak antar blok */
+  .kmpm-block-gap {
+    margin-bottom: var(--kmpm-gap, 7px);
+  }
+  .kmpm-block-gap:last-child {
+    margin-bottom: 0;
+  }
+
+  /* Profil kerapatan otomatis (compact1..compact3) */
+  .kmpm-density-0 {
+    --kmpm-gap: 7.5px;
+    --kmpm-pad-y: 3.5px;
+    --kmpm-pad-x: 5.5px;
+    --kmpm-lh: 1.32;
+    --kmpm-fs: 8.9pt;
+    --kmpm-rk-fs: 8.6pt;
+    --kmpm-sig-h: 48px;
+    --kmpm-dot-h: 17px;
+  }
+  .kmpm-density-1 {
+    --kmpm-gap: 6px;
+    --kmpm-pad-y: 2.8px;
+    --kmpm-pad-x: 5px;
+    --kmpm-lh: 1.27;
+    --kmpm-fs: 8.55pt;
+    --kmpm-rk-fs: 8.25pt;
+    --kmpm-sig-h: 42px;
+    --kmpm-dot-h: 15px;
+  }
+  .kmpm-density-2 {
+    --kmpm-gap: 5px;
+    --kmpm-pad-y: 2.2px;
+    --kmpm-pad-x: 4.5px;
+    --kmpm-lh: 1.23;
+    --kmpm-fs: 8.25pt;
+    --kmpm-rk-fs: 7.95pt;
+    --kmpm-sig-h: 38px;
+    --kmpm-dot-h: 13px;
+  }
+  .kmpm-density-3 {
+    --kmpm-gap: 4px;
+    --kmpm-pad-y: 1.8px;
+    --kmpm-pad-x: 4px;
+    --kmpm-lh: 1.19;
+    --kmpm-fs: 7.95pt;
+    --kmpm-rk-fs: 7.7pt;
+    --kmpm-sig-h: 34px;
+    --kmpm-dot-h: 12px;
+  }
+
+  .kmpm-paged-doc {
+    font-size: var(--kmpm-fs, 8.9pt);
+    line-height: var(--kmpm-lh, 1.32);
+  }
+  .kmpm-paged-doc.is-rk-page {
+    font-size: var(--kmpm-rk-fs, 8.6pt);
+    line-height: var(--kmpm-lh, 1.30);
+  }
+  .kmpm-paged-doc table.kmpm-paged-table th,
+  .kmpm-paged-doc table.kmpm-paged-table td {
+    padding: var(--kmpm-pad-y, 3.5px) var(--kmpm-pad-x, 5.5px) !important;
+    font-size: inherit !important;
+    line-height: var(--kmpm-lh, 1.32) !important;
+  }
+  .kmpm-paged-doc table.kmpm-paged-table td.capaian-cell {
+    padding: 0 !important;
+  }
+  .kmpm-paged-doc .capaian-top,
+  .kmpm-paged-doc .capaian-bottom {
+    padding: var(--kmpm-pad-y, 3px) var(--kmpm-pad-x, 5.5px) !important;
+    line-height: var(--kmpm-lh, 1.30) !important;
+    min-height: 14px !important;
+  }
+  .kmpm-paged-doc .dotted-line {
+    min-height: var(--kmpm-dot-h, 17px) !important;
+    padding: 2px 6px !important;
+  }
+  .kmpm-paged-doc .ttd-slot-wrap,
+  .kmpm-paged-doc .rk-ttd-space,
+  .kmpm-paged-doc .kmpm-sig-spacer {
+    height: var(--kmpm-sig-h, 48px) !important;
+  }
+  .kmpm-paged-doc .ttd-digital-img {
+    max-height: calc(var(--kmpm-sig-h, 48px) - 4px) !important;
+  }
+
+  /* Badge kecil jumlah halaman di toolbar pratinjau */
+  .kmpm-page-count-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1e40af;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  /* Override khusus saat cetak (printer / Save as PDF) */
+  @media print {
+    @page {
+      size: A4 portrait;
+      margin: 12mm 14mm 10mm 18mm !important;
+    }
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    #clean-print-portal .kmpm-real-page {
+      width: 100% !important;
+      height: 274mm !important;
+      min-height: 274mm !important;
+      max-height: 274mm !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      box-shadow: none !important;
+      border: none !important;
+      page-break-after: always !important;
+      break-after: page !important;
+      overflow: hidden !important;
+    }
+    #clean-print-portal .kmpm-real-page:last-child {
+      page-break-after: auto !important;
+      break-after: auto !important;
+    }
+    #clean-print-portal .kmpm-page-footer {
+      position: static !important;
+    }
+  }
+</style>
+
+<script>
+(function() {
+  if (window.__PATCH_KMPM_A4_PAGINATOR_V4__) return;
+  window.__PATCH_KMPM_A4_PAGINATOR_V4__ = true;
+
+  const RAPOR_VIEWS = new Set(['rapor1', 'rapor2', 'raporkeislaman', 'cetakmasal']);
+  const DENSITY_CLASSES = ['kmpm-density-0', 'kmpm-density-1', 'kmpm-density-2', 'kmpm-density-3'];
+  let IS_BUILDING_PAGES = false;
+  let BUILD_TIMER = null;
+
+  /* -------------------------------------------------------------------------
+     1. HELPER DETEKSI & SANITASI ELEMEN TERSEMBUNYI (KOMPATIBEL PATCH v2 & v3)
+     ------------------------------------------------------------------------- */
+  function isHiddenForPrint(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (el.classList.contains('rapor-empty-mapel-hidden') || el.classList.contains('print-hide-section') || el.classList.contains('no-print')) {
+      return true;
+    }
+    if (el.style && el.style.display === 'none') return true;
+    if (el.dataset && (el.dataset.hiddenEmptyMapel === '1' || el.dataset.hiddenEmptyRk === '1' || el.dataset.rkEmptyHidden === '1')) {
+      return true;
+    }
+    return false;
+  }
+
+  function isGroupHeaderRow(tr) {
+    if (!tr || tr.tagName !== 'TR') return false;
+    if (tr.classList.contains('rapor-group-row')) return true;
+    const tds = tr.querySelectorAll(':scope > td, :scope > th');
+    if (tds.length === 2 && (tds[0].textContent || '').trim() === '' && Number(tds[1].getAttribute('colspan') || 1) >= 2) {
+      return true;
+    }
+    return false;
+  }
+
+  function createColgroup(widths) {
+    const cg = document.createElement('colgroup');
+    widths.forEach(w => {
+      const col = document.createElement('col');
+      col.style.width = w;
+      cg.appendChild(col);
+    });
+    return cg;
+  }
+
+  function detectTableWidths(origTbl, isRk) {
+    const headTxt = (origTbl.querySelector('thead')?.textContent || '').toLowerCase();
+    if (isRk) {
+      if (/target klaster/.test(headTxt)) {
+        return ['25%', '27%', '19%', '29%'];
+      }
+      if (/persentase/.test(headTxt)) {
+        return ['5.5%', '23.5%', '10.5%', '15.5%', '45%'];
+      }
+      return ['5.5%', '23.5%', '8.5%', '14.5%', '48%'];
+    }
+    // Rapor Umum
+    if (/mata pelajaran/.test(headTxt)) {
+      return ['6%', '26%', '9%', '59%'];
+    }
+    if (/ekstrakurikuler/.test(headTxt)) {
+      return ['6%', '26%', '68%'];
+    }
+    if (/kokurikuler/.test(headTxt)) {
+      return ['100%'];
+    }
+    return null;
+  }
+
+  function cleanInlineWidthsOnTable(tbl) {
+    tbl.querySelectorAll('th, td').forEach(cell => {
+      if (cell.style && cell.style.width) {
+        cell.style.width = '';
+      }
+    });
+  }
+
+  function buildCleanTableShell(origTbl, isRk, widths) {
+    const tbl = document.createElement('table');
+    tbl.className = 'kmpm-paged-table ' + (isRk ? 'is-rk' : 'is-umum');
+    tbl.setAttribute('data-kmpm-paged', '1');
+    if (widths && widths.length) {
+      tbl.appendChild(createColgroup(widths));
+    }
+    const origThead = origTbl.querySelector(':scope > thead');
+    if (origThead) {
+      const thClone = origThead.cloneNode(true);
+      cleanInlineWidthsOnTable(thClone);
+      tbl.appendChild(thClone);
+    }
+    const tbody = document.createElement('tbody');
+    tbl.appendChild(tbody);
+    return { tbl, tbody };
+  }
+
+  function isKetidakhadiranFlexBox(el) {
+    if (!el || el.tagName !== 'DIV') return false;
+    const txt = (el.textContent || '').toLowerCase();
+    return /ketidakhadiran/.test(txt) && /catatan wali kelas/.test(txt);
+  }
+
+  function convertKetidakhadiranBoxToTable(el) {
+    const origLeftTbl = el.querySelector('table.rapor-table, table.kmpm-paged-table');
+    const divs = Array.from(el.querySelectorAll(':scope > div'));
+    const rightDiv = divs.length >= 2 ? divs[1] : null;
+    const noteBodyEl = rightDiv ? rightDiv.querySelectorAll('div')[1] : null;
+    const noteText = noteBodyEl ? noteBodyEl.innerHTML : '-';
+
+    const outer = document.createElement('table');
+    outer.className = 'kmpm-split-grid';
+    const obody = document.createElement('tbody');
+    const otr = document.createElement('tr');
+
+    // Kolom kiri: Ketidakhadiran (33%)
+    const tdLeft = document.createElement('td');
+    tdLeft.style.width = '33%';
+    const leftTbl = document.createElement('table');
+    leftTbl.className = 'kmpm-paged-table is-umum';
+    leftTbl.appendChild(createColgroup(['60%', '18%', '22%']));
+    if (origLeftTbl) {
+      const th = origLeftTbl.querySelector('thead');
+      const tb = origLeftTbl.querySelector('tbody');
+      if (th) leftTbl.appendChild(th.cloneNode(true));
+      if (tb) leftTbl.appendChild(tb.cloneNode(true));
+      cleanInlineWidthsOnTable(leftTbl);
+    }
+    tdLeft.appendChild(leftTbl);
+
+    // Spacer tengah (2%)
+    const tdGap = document.createElement('td');
+    tdGap.style.width = '2%';
+
+    // Kolom kanan: Catatan Wali Kelas (65%)
+    const tdRight = document.createElement('td');
+    tdRight.style.width = '65%';
+    const noteTbl = document.createElement('table');
+    noteTbl.className = 'kmpm-paged-table is-umum';
+    noteTbl.appendChild(createColgroup(['100%']));
+    noteTbl.innerHTML += `
+      <thead><tr><th>Catatan Wali Kelas</th></tr></thead>
+      <tbody><tr><td style="text-align:justify; vertical-align:middle; min-height:62px;">${noteText}</td></tr></tbody>
+    `;
+    tdRight.appendChild(noteTbl);
+
+    otr.appendChild(tdLeft);
+    otr.appendChild(tdGap);
+    otr.appendChild(tdRight);
+    obody.appendChild(otr);
+    outer.appendChild(obody);
+    return outer;
+  }
+
+  function convertTanggapanOrtuBoxToTable(el) {
+    const outer = document.createElement('table');
+    outer.className = 'kmpm-paged-table is-umum';
+    outer.appendChild(createColgroup(['100%']));
+    outer.innerHTML += `
+      <thead><tr><th>Tanggapan Orang Tua / Wali Murid</th></tr></thead>
+      <tbody>
+        <tr>
+          <td style="padding:0 !important;">
+            <div class="dotted-line">&nbsp;</div>
+            <div class="dotted-line">&nbsp;</div>
+            <div style="min-height:var(--kmpm-dot-h,17px); padding:2px 6px;">&nbsp;</div>
+          </td>
+        </tr>
+      </tbody>
+    `;
+    return outer;
+  }
+
+  function normalizeSigBlock(el, isRk) {
+    const clone = el.cloneNode(true);
+    clone.style.marginTop = '8px';
+    clone.querySelectorAll('div').forEach(d => {
+      if (d.style && d.style.height === '50px') {
+        d.style.height = '';
+        d.classList.add('kmpm-sig-spacer');
+      }
+    });
+    if (!isRk) {
+      const innerTbl = clone.querySelector('table');
+      if (innerTbl) {
+        innerTbl.classList.add('kmpm-ttd-table');
+      }
+    }
+    return clone;
+  }
+
+  /* -------------------------------------------------------------------------
+     2. EKSTRAKSI UNIT ATOMIK DARI SATU DOKUMEN (.rapor-doc / .rk-doc)
+     ------------------------------------------------------------------------- */
+  function extractDocSpec(rawDocEl) {
+    const isRk = rawDocEl.classList.contains('rk-doc');
+    const footerSpans = isRk
+      ? rawDocEl.querySelectorAll('.rk-footer span')
+      : rawDocEl.querySelectorAll('.rapor-footer-bar span');
+    const footerLeft = (footerSpans[0]?.textContent || '').trim() || (isRk ? 'Rapor Kekhasan Keislaman' : 'Rapor KMPM');
+    const footerMid = (footerSpans[1]?.textContent || '').trim();
+
+    const innerTd = isRk
+      ? rawDocEl.querySelector('table.rk-print-shell > tbody > tr > td')
+      : rawDocEl.querySelector('table.rapor-print-shell > tbody > tr > td');
+    const sourceRoot = innerTd || rawDocEl;
+    const children = Array.from(sourceRoot.children);
+
+    const units = [];
+    let pendingHeadings = [];
+    let contTitle = footerMid || footerLeft;
+    let tableSeq = 0;
+
+    function flushHeadingsAsWrap(node, kind, extraMeta = {}) {
+      const wrap = document.createElement('div');
+      wrap.className = 'kmpm-block-gap';
+      pendingHeadings.forEach(h => wrap.appendChild(h));
+      pendingHeadings = [];
+      wrap.appendChild(node);
+      units.push({ kind, node: wrap, ...extraMeta });
+    }
+
+    children.forEach(child => {
+      if (child.tagName === 'SCRIPT' || child.tagName === 'STYLE') return;
+      if (isHiddenForPrint(child)) return;
+
+      // Kop & Identitas (Rapor Umum / Keislaman)
+      if (
+        child.classList.contains('rapor-kop-title') ||
+        child.classList.contains('rapor-identitas-box') ||
+        child.classList.contains('rk-kop') ||
+        child.classList.contains('rk-identitas-grid')
+      ) {
+        const clone = child.cloneNode(true);
+        if (child.classList.contains('rk-identitas-grid')) {
+          clone.style.marginBottom = '6px';
+        }
+        if (child.classList.contains('rapor-identitas-box')) {
+          clone.style.marginBottom = '7px';
+        }
+        units.push({ kind: 'header', node: clone });
+        return;
+      }
+
+      // Judul Bagian Rapor Kekhasan Keislaman -> ikat ke konten tepat di bawahnya
+      if (child.classList.contains('rk-section-title') || child.classList.contains('rk-sub-label')) {
+        const h = document.createElement('div');
+        h.className = child.classList.contains('rk-section-title')
+          ? ('kmpm-rk-section-title' + (child.classList.contains('rk-first') ? ' is-first' : ''))
+          : 'kmpm-rk-sub-label';
+        h.innerHTML = child.innerHTML;
+        pendingHeadings.push(h);
+        return;
+      }
+
+      // Wrapper div containing avoid-break (e.g. Rekap Hafalan, Catatan D, TTD)
+      if (child.tagName === 'DIV') {
+        if (isKetidakhadiranFlexBox(child)) {
+          const splitTbl = convertKetidakhadiranBoxToTable(child);
+          flushHeadingsAsWrap(splitTbl, 'block');
+          return;
+        }
+        const txtLow = (child.textContent || '').toLowerCase();
+        if (/tanggapan orang tua/.test(txtLow) && !child.querySelector('table')) {
+          flushHeadingsAsWrap(convertTanggapanOrtuBoxToTable(child), 'block');
+          return;
+        }
+        if (child.querySelector('.rk-ttd-section') || (/orang tua\s*\/\s*wali/.test(txtLow) && /wali kelas/.test(txtLow))) {
+          const sigEl = normalizeSigBlock(child, isRk);
+          flushHeadingsAsWrap(sigEl, 'signature');
+          return;
+        }
+        // Kotak wrapper RK yang di dalamnya ada judul + tabel/box
+        const nestedRkTbl = child.querySelector(':scope > table.rk-table');
+        if (nestedRkTbl && !isHiddenForPrint(nestedRkTbl)) {
+          const nestedHeading = child.querySelector(':scope > .rk-section-title, :scope > .rk-sub-label');
+          if (nestedHeading && !isHiddenForPrint(nestedHeading)) {
+            const h = document.createElement('div');
+            h.className = nestedHeading.classList.contains('rk-section-title') ? 'kmpm-rk-section-title' : 'kmpm-rk-sub-label';
+            h.innerHTML = nestedHeading.innerHTML;
+            pendingHeadings.push(h);
+          }
+          const widths = detectTableWidths(nestedRkTbl, true);
+          const { tbl } = buildCleanTableShell(nestedRkTbl, true, widths);
+          const tb = tbl.querySelector('tbody');
+          Array.from(nestedRkTbl.querySelectorAll('tbody > tr')).forEach(tr => {
+            if (isHiddenForPrint(tr)) return;
+            const trC = tr.cloneNode(true);
+            cleanInlineWidthsOnTable(trC);
+            tb.appendChild(trC);
+          });
+          if (tb.children.length > 0) {
+            flushHeadingsAsWrap(tbl, 'block');
+          } else {
+            pendingHeadings = [];
+          }
+          return;
+        }
+
+        // Wrapper Catatan Wali / Guru Pembimbing (D) pada RK
+        const nestedCatTitle = child.querySelector(':scope > .rk-section-title');
+        const nestedCatBox = child.querySelector(':scope > .rk-catatan-box');
+        if (nestedCatTitle && nestedCatBox) {
+          const wrap = document.createElement('div');
+          wrap.className = 'kmpm-block-gap';
+          const h = document.createElement('div');
+          h.className = 'kmpm-rk-section-title';
+          h.innerHTML = nestedCatTitle.innerHTML;
+          wrap.appendChild(h);
+          const b = nestedCatBox.cloneNode(true);
+          b.style.border = '1px solid #000000';
+          b.style.marginBottom = '0';
+          wrap.appendChild(b);
+          units.push({ kind: 'block', node: wrap });
+          return;
+        }
+
+        // Blok umum lain (mis. Keputusan Sem 2, Keterangan Rentang Predikat)
+        const clone = child.cloneNode(true);
+        clone.classList.remove('rapor-section-gap');
+        clone.style.borderColor = '#000000';
+        flushHeadingsAsWrap(clone, 'block');
+        return;
+      }
+
+      // Tabel Utama (Mapel, Kokurikuler, Ekstrakurikuler, Tabel RK A/B/C)
+      if (child.tagName === 'TABLE' && (child.classList.contains('rapor-table') || child.classList.contains('rk-table'))) {
+        const widths = detectTableWidths(child, isRk);
+        const visibleRows = [];
+        child.querySelectorAll(':scope > tbody > tr').forEach(tr => {
+          if (!isHiddenForPrint(tr)) visibleRows.push(tr);
+        });
+        if (visibleRows.length === 0) {
+          pendingHeadings = [];
+          return;
+        }
+
+        const isSingleBlockTbl = visibleRows.length === 1 || /kokurikuler/.test((child.querySelector('thead')?.textContent || '').toLowerCase());
+        if (isSingleBlockTbl) {
+          const { tbl, tbody } = buildCleanTableShell(child, isRk, widths);
+          visibleRows.forEach(tr => {
+            const trC = tr.cloneNode(true);
+            cleanInlineWidthsOnTable(trC);
+            tbody.appendChild(trC);
+          });
+          flushHeadingsAsWrap(tbl, 'block');
+          return;
+        }
+
+        // Pecah baris demi baris; kelompokkan header grup + baris data pertamanya saja
+        const tId = 'tbl_' + (++tableSeq);
+        const rowGroups = [];
+        for (let i = 0; i < visibleRows.length; i++) {
+          const tr = visibleRows[i];
+          if (isGroupHeaderRow(tr) && i + 1 < visibleRows.length && !isGroupHeaderRow(visibleRows[i + 1])) {
+            rowGroups.push([tr, visibleRows[i + 1]]);
+            i++;
+          } else {
+            rowGroups.push([tr]);
+          }
+        }
+
+        const headClone = pendingHeadings.length ? pendingHeadings.slice() : [];
+        pendingHeadings = [];
+
+        rowGroups.forEach((rg, gIdx) => {
+          const clones = rg.map(r => {
+            const c = r.cloneNode(true);
+            cleanInlineWidthsOnTable(c);
+            return c;
+          });
+          units.push({
+            kind: 'table-row',
+            tableId: tId,
+            origTbl: child,
+            isRk,
+            widths,
+            rows: clones,
+            isFirstInTable: gIdx === 0,
+            isLastInTable: gIdx === rowGroups.length - 1,
+            headings: gIdx === 0 ? headClone : []
+          });
+        });
+      }
+    });
+
+    return {
+      isRk,
+      footerLeft,
+      footerMid,
+      contTitle,
+      units
+    };
+  }
+
+  /* -------------------------------------------------------------------------
+     3. MESIN PENGUKURAN & PEMBANGUN HALAMAN A4 FISIK
+     ------------------------------------------------------------------------- */
+  function getPrintMetricsPx(densityIdx) {
+    const sandbox = document.createElement('div');
+    sandbox.style.cssText = 'position:fixed; left:-99999px; top:0; width:178mm; visibility:hidden; pointer-events:none; background:#fff; box-sizing:border-box; padding:0; margin:0;';
+    document.body.appendChild(sandbox);
+
+    const rulerH = document.createElement('div');
+    rulerH.style.cssText = 'height:274mm; width:1px;';
+    sandbox.appendChild(rulerH);
+    const fullPageH = rulerH.getBoundingClientRect().height;
+    rulerH.remove();
+
+    // Ukur tinggi footer persis
+    const ft = document.createElement('div');
+    ft.className = 'kmpm-page-footer ' + DENSITY_CLASSES[densityIdx];
+    ft.innerHTML = '<span class="kmpm-page-footer-left">Rapor KMPM | Sekolah</span><span class="kmpm-page-footer-right">Nama Murid | Hal. 1 / 2</span>';
+    sandbox.appendChild(ft);
+    const footerH = ft.getBoundingClientRect().height + 6; // + margin-top 6px
+    ft.remove();
+
+    return {
+      sandbox,
+      fullPageH,
+      maxBodyH: Math.max(200, fullPageH - footerH - 2)
+    };
+  }
+
+  function makePageShell(isRk, densityIdx, footerLeft, footerMid, pageNo) {
+    const page = document.createElement('div');
+    page.className = 'kmpm-real-page kmpm-paged-doc ' + DENSITY_CLASSES[densityIdx] + (isRk ? ' is-rk-page' : '');
+
+    const body = document.createElement('div');
+    body.className = 'kmpm-page-body';
+
+    const footer = document.createElement('div');
+    footer.className = 'kmpm-page-footer';
+    footer.innerHTML = `
+      <span class="kmpm-page-footer-left">${escapeHtml(footerLeft)}</span>
+      <span class="kmpm-page-footer-right">${escapeHtml(footerMid)}${footerMid ? ' &nbsp;|&nbsp; ' : ''}Hal. ${pageNo}</span>
+    `;
+
+    page.appendChild(body);
+    page.appendChild(footer);
+    return { page, body, footer };
+  }
+
+  function paginateSpecWithDensity(spec, densityIdx) {
+    const { sandbox, maxBodyH } = getPrintMetricsPx(densityIdx);
+    const pages = [];
+
+    let curPage = makePageShell(spec.isRk, densityIdx, spec.footerLeft, spec.footerMid, 1);
+    let activeTable = null;
+    let activeTableId = null;
+    let activeTbody = null;
+
+    const measureHost = document.createElement('div');
+    measureHost.className = 'kmpm-paged-doc ' + DENSITY_CLASSES[densityIdx] + (spec.isRk ? ' is-rk-page' : '');
+    measureHost.style.width = '100%';
+    sandbox.appendChild(measureHost);
+
+    function currentUsedH() {
+      return measureHost.getBoundingClientRect().height;
+    }
+
+    function commitPageAndStartNext(reopenTableSpec = null) {
+      // Pindahkan seluruh isi yang sudah terukur ke curPage.body
+      while (measureHost.firstChild) {
+        curPage.body.appendChild(measureHost.firstChild);
+      }
+      pages.push(curPage);
+
+      const nextNo = pages.length + 1;
+      curPage = makePageShell(spec.isRk, densityIdx, spec.footerLeft, spec.footerMid, nextNo);
+      activeTable = null;
+      activeTableId = null;
+      activeTbody = null;
+
+      // Strip identitas ringkas di bagian atas halaman 2+ agar tetap formal & jelas
+      const strip = document.createElement('div');
+      strip.className = 'kmpm-cont-strip';
+      strip.innerHTML = `<span><strong>${escapeHtml(spec.footerLeft)}</strong></span><span>${escapeHtml(spec.contTitle)}</span>`;
+      measureHost.appendChild(strip);
+
+      if (reopenTableSpec) {
+        const built = buildCleanTableShell(reopenTableSpec.origTbl, reopenTableSpec.isRk, reopenTableSpec.widths);
+        const tblWrap = document.createElement('div');
+        tblWrap.className = 'kmpm-block-gap';
+        tblWrap.appendChild(built.tbl);
+        measureHost.appendChild(tblWrap);
+        activeTable = built.tbl;
+        activeTableId = reopenTableSpec.tableId;
+        activeTbody = built.tbody;
+      }
+    }
+
+    spec.units.forEach(unit => {
+      if (unit.kind === 'header') {
+        activeTable = null;
+        activeTableId = null;
+        activeTbody = null;
+        measureHost.appendChild(unit.node.cloneNode(true));
+        return;
+      }
+
+      if (unit.kind === 'table-row') {
+        const isNewTable = activeTableId !== unit.tableId;
+        if (isNewTable) {
+          // Coba mulai tabel (heading + baris pertama) di halaman sekarang
+          const tblWrap = document.createElement('div');
+          tblWrap.className = 'kmpm-block-gap';
+          (unit.headings || []).forEach(h => tblWrap.appendChild(h.cloneNode(true)));
+          const built = buildCleanTableShell(unit.origTbl, unit.isRk, unit.widths);
+          unit.rows.forEach(r => built.tbody.appendChild(r.cloneNode(true)));
+          tblWrap.appendChild(built.tbl);
+          measureHost.appendChild(tblWrap);
+
+          if (currentUsedH() > maxBodyH && measureHost.children.length > 1) {
+            tblWrap.remove();
+            commitPageAndStartNext(null);
+            // Pasang ulang di halaman baru
+            const tblWrap2 = document.createElement('div');
+            tblWrap2.className = 'kmpm-block-gap';
+            (unit.headings || []).forEach(h => tblWrap2.appendChild(h.cloneNode(true)));
+            const built2 = buildCleanTableShell(unit.origTbl, unit.isRk, unit.widths);
+            unit.rows.forEach(r => built2.tbody.appendChild(r.cloneNode(true)));
+            tblWrap2.appendChild(built2.tbl);
+            measureHost.appendChild(tblWrap2);
+            activeTable = built2.tbl;
+            activeTableId = unit.tableId;
+            activeTbody = built2.tbody;
+          } else {
+            activeTable = built.tbl;
+            activeTableId = unit.tableId;
+            activeTbody = built.tbody;
+          }
+        } else {
+          // Tambahkan baris lanjutan ke tabel aktif
+          const appended = unit.rows.map(r => r.cloneNode(true));
+          appended.forEach(r => activeTbody.appendChild(r));
+
+          if (currentUsedH() > maxBodyH) {
+            appended.forEach(r => r.remove());
+            commitPageAndStartNext(unit);
+            unit.rows.forEach(r => activeTbody.appendChild(r.cloneNode(true)));
+          }
+        }
+        return;
+      }
+
+      // Unit 'block' atau 'signature'
+      activeTable = null;
+      activeTableId = null;
+      activeTbody = null;
+      const nodeClone = unit.node.cloneNode(true);
+      measureHost.appendChild(nodeClone);
+
+      if (currentUsedH() > maxBodyH && measureHost.children.length > 1) {
+        nodeClone.remove();
+        commitPageAndStartNext(null);
+        measureHost.appendChild(unit.node.cloneNode(true));
+      }
+    });
+
+    const lastUsedRatio = Math.min(1, currentUsedH() / maxBodyH);
+    while (measureHost.firstChild) {
+      curPage.body.appendChild(measureHost.firstChild);
+    }
+    pages.push(curPage);
+    sandbox.remove();
+
+    // Update penomoran "Hal. X / Y" pada semua footer dokumen ini
+    const totalP = pages.length;
+    pages.forEach((pObj, idx) => {
+      const rightEl = pObj.footer.querySelector('.kmpm-page-footer-right');
+      if (rightEl) {
+        rightEl.innerHTML = `${escapeHtml(spec.footerMid)}${spec.footerMid ? ' &nbsp;|&nbsp; ' : ''}Hal. ${idx + 1} / ${totalP}`;
+      }
+    });
+
+    return { pages, totalPages: totalP, lastUsedRatio, densityIdx };
+  }
+
+  function paginateDocumentSmart(rawDocEl) {
+    const spec = extractDocSpec(rawDocEl);
+    if (!spec.units.length) return [];
+
+    // Coba dari kerapatan normal (0) dulu
+    let best = paginateSpecWithDensity(spec, 0);
+
+    // Jika halaman lebih dari 1 dan halaman terakhir terlalu sepi (< 26%),
+    // coba kerapatan lebih ringkas untuk mengurangi jumlah halaman agar tidak ada halaman hampir kosong
+    if (best.totalPages > 1 && best.lastUsedRatio < 0.28) {
+      for (let d = 1; d <= 3; d++) {
+        const trial = paginateSpecWithDensity(spec, d);
+        if (trial.totalPages < best.totalPages) {
+          best = trial;
+          break;
+        }
+      }
+    }
+    // Jika masih > 1 halaman dan halaman terakhir masih sangat tipis (< 16%), pakai d=3 bila membantu
+    if (best.totalPages > 1 && best.lastUsedRatio < 0.16 && best.densityIdx < 3) {
+      const trialMax = paginateSpecWithDensity(spec, 3);
+      if (trialMax.totalPages <= best.totalPages) {
+        best = trialMax;
+      }
+    }
+
+    return best.pages.map(p => p.page);
+  }
+
+  /* -------------------------------------------------------------------------
+     4. RENDER PRATINJAU A4 & OVERRIDE CETAK (SINGLE + LAMPIRAN + CETAK MASAL)
+     ------------------------------------------------------------------------- */
+  function getRawDocsInMain() {
+    const main = document.getElementById('main-content');
+    if (!main) return [];
+    return Array.from(main.querySelectorAll('.rapor-doc:not(.print-hide-section)')).filter(el => !el.closest('#kmpm-paged-preview'));
+  }
+
+  function updatePageCountBadge(totalPages) {
+    const main = document.getElementById('main-content');
+    if (!main) return;
+    const toolbar = main.querySelector('.no-print');
+    if (!toolbar) return;
+    let badge = document.getElementById('kmpm-page-count-badge');
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'kmpm-page-count-badge';
+      badge.className = 'kmpm-page-count-pill';
+      const rightArea = toolbar.querySelector('div:last-child') || toolbar;
+      rightArea.prepend(badge);
+    }
+    badge.innerHTML = `<i class="fa-regular fa-file-lines"></i> ${totalPages} Halaman A4`;
+  }
+
+  window.rebuildRaporPagedPreview = function() {
+    if (IS_BUILDING_PAGES) return;
+    if (typeof CURRENT_VIEW === 'undefined' || !RAPOR_VIEWS.has(CURRENT_VIEW)) return;
+    const main = document.getElementById('main-content');
+    if (!main) return;
+
+    const rawDocs = getRawDocsInMain();
+    if (!rawDocs.length) return;
+
+    IS_BUILDING_PAGES = true;
+    try {
+      // Pastikan filter mapel kosong v3 sudah mutakhir pada sumber mentah
+      let previewHost = document.getElementById('kmpm-paged-preview');
+      if (!previewHost) {
+        previewHost = document.createElement('div');
+        previewHost.id = 'kmpm-paged-preview';
+        previewHost.className = 'no-print';
+        const scrollWrap = rawDocs[0].parentElement;
+        if (scrollWrap && scrollWrap !== main) {
+          scrollWrap.appendChild(previewHost);
+        } else {
+          main.appendChild(previewHost);
+        }
+      }
+      previewHost.innerHTML = '';
+
+      let totalPageCount = 0;
+      rawDocs.forEach(docEl => {
+        docEl.classList.add('kmpm-raw-hidden');
+        const pagedEls = paginateDocumentSmart(docEl);
+        pagedEls.forEach(pEl => {
+          previewHost.appendChild(pEl);
+          totalPageCount++;
+        });
+      });
+
+      updatePageCountBadge(totalPageCount);
+    } catch (err) {
+      console.error('KMPM Paginator v4 preview error:', err);
+      rawDocs.forEach(docEl => docEl.classList.remove('kmpm-raw-hidden'));
+    } finally {
+      IS_BUILDING_PAGES = false;
+    }
+  };
+
+  function scheduleRebuild() {
+    if (typeof CURRENT_VIEW === 'undefined' || !RAPOR_VIEWS.has(CURRENT_VIEW)) return;
+    clearTimeout(BUILD_TIMER);
+    BUILD_TIMER = setTimeout(() => {
+      window.rebuildRaporPagedPreview();
+    }, 180);
+  }
+
+  // Override triggerCleanPrint agar seluruh halaman rapor dicetak dari hasil paginasi A4 exact
+  if (typeof window.triggerCleanPrint === 'function') {
+    const _origTriggerCleanPrintV4 = window.triggerCleanPrint;
+    window.triggerCleanPrint = function() {
+      if (typeof CURRENT_VIEW === 'undefined' || !RAPOR_VIEWS.has(CURRENT_VIEW)) {
+        return _origTriggerCleanPrintV4.apply(this, arguments);
+      }
+      const rawDocs = getRawDocsInMain();
+      if (!rawDocs.length) {
+        return _origTriggerCleanPrintV4.apply(this, arguments);
+      }
+
+      let portal = document.getElementById('clean-print-portal');
+      if (!portal) {
+        portal = document.createElement('div');
+        portal.id = 'clean-print-portal';
+        document.body.appendChild(portal);
+      }
+      portal.classList.remove('is-mass-rk');
+      portal.innerHTML = '';
+
+      rawDocs.forEach(docEl => {
+        const pagedEls = paginateDocumentSmart(docEl);
+        pagedEls.forEach(pEl => portal.appendChild(pEl));
+      });
+
+      const prevTitle = document.title;
+      document.title = ' ';
+      document.body.classList.add('is-printing-clean');
+
+      let cleaned = false;
+      const restore = () => {
+        if (cleaned) return;
+        cleaned = true;
+        document.title = prevTitle;
+        portal.innerHTML = '';
+        document.body.classList.remove('is-printing-clean');
+        window.removeEventListener('afterprint', restore);
+      };
+
+      window.addEventListener('afterprint', restore);
+      window.print();
+      setTimeout(restore, 3500);
+    };
+  }
+
+  // Hook navigasi, render cetak rapor & toggle sembunyikan mapel kosong
+  ['navigate', 'renderCetakRapor', 'renderCetakRaporKeislaman', 'renderCetakMasal'].forEach(fnName => {
+    if (typeof window[fnName] === 'function') {
+      const _orig = window[fnName];
+      window[fnName] = function() {
+        const res = _orig.apply(this, arguments);
+        scheduleRebuild();
+        return res;
+      };
+    }
+  });
+
+  if (typeof window.toggleHideEmptyMapelOnPrint === 'function') {
+    const _origToggleHide = window.toggleHideEmptyMapelOnPrint;
+    window.toggleHideEmptyMapelOnPrint = function(checked) {
+      const res = _origToggleHide.apply(this, arguments);
+      scheduleRebuild();
+      return res;
+    };
+  }
+
+  // Jika saat patch dimuat pengguna sudah berada di salah satu menu cetak rapor
+  scheduleRebuild();
+})();
+</script>
 </body>
 </html>
