@@ -21951,5 +21951,1150 @@ function patchSingleKetDiriSheet(sheetEl, singleFallback) {
   }
 })();
 </script>
+  <!-- =========================================================================
+     PATCH MENU 26: PUSAT BACKUP, IMPORT/RESTORE & RESET SEMUA DATA SEKALIGUS
+     Cukup tempel 1 blok ini tepat di atas tag </body> pada file index (54).html
+     ========================================================================= -->
+<script>
+(function() {
+  if (window.__PATCH_FULL_BACKUP_RESTORE_RESET_V1__) return;
+  window.__PATCH_FULL_BACKUP_RESTORE_RESET_V1__ = true;
+
+  const SNAPSHOT_STORAGE_KEY = 'RAPOR_KMPM_SMP_2026_11_AUTO_SNAPSHOTS';
+  const LAST_BACKUP_META_KEY = 'RAPOR_KMPM_SMP_2026_11_LAST_BACKUP_META';
+  const MAX_SNAPSHOTS = 3;
+
+  let PENDING_RESTORE_DATA = null;
+  let PENDING_RESTORE_FILENAME = '';
+  let RESET_MODE_SELECTED = 'clean'; // 'clean' | 'factory'
+
+  /* -------------------------------------------------------------------------
+     0. PENDAFTARAN OTOMATIS MENU 26 KE SIDEBAR, ROUTER, TOPBAR & CLOUD MODULAR
+     ------------------------------------------------------------------------- */
+  if (typeof NAV_GROUPS !== 'undefined' && Array.isArray(NAV_GROUPS)) {
+    const sysGroup = NAV_GROUPS.find(g => Array.isArray(g.items) && g.items.some(it => it.id === 'users'))
+      || NAV_GROUPS[NAV_GROUPS.length - 1];
+    if (sysGroup && Array.isArray(sysGroup.items) && !sysGroup.items.some(it => it.id === 'backupcenter')) {
+      sysGroup.items.push({
+        id: 'backupcenter',
+        label: '26. Backup, Restore & Reset',
+        icon: 'fa-database',
+        color: 'text-amber-300'
+      });
+    }
+  }
+
+  function updateTopbarBackupTooltips() {
+    const b1 = document.getElementById('btn-backup-top');
+    const b2 = document.getElementById('btn-restore-top');
+    const b3 = document.getElementById('btn-reset-top');
+    if (b1) b1.title = 'Backup Semua Data Sekaligus (.json)';
+    if (b2) b2.title = 'Import / Restore Semua Data Sekaligus (.json)';
+    if (b3) b3.title = 'Reset Semua Data Sekaligus (Menu 26)';
+  }
+  updateTopbarBackupTooltips();
+
+  if (typeof window.pushToSupabaseModular === 'function') {
+    const _origPushMod = window.pushToSupabaseModular;
+    window.pushToSupabaseModular = async function(showNotif = false) {
+      if (SUPABASE_CLIENT && DIRTY_KEYS.has('__FULL_REPLACE__')) {
+        try { await SUPABASE_CLIENT.from('rapor_students').delete().neq('id', ''); } catch (e) {}
+        try { await SUPABASE_CLIENT.from('rapor_audit_logs').delete().neq('id', ''); } catch (e) {}
+        DIRTY_KEYS.add('users');
+      }
+      return await _origPushMod.call(this, showNotif);
+    };
+  }
+
+  /* -------------------------------------------------------------------------
+     1. STATISTIK KESELURUHAN DATABASE (LINTAS KELAS, MAPEL & SEMESTER 1-2)
+     ------------------------------------------------------------------------- */
+  function countScoresInBundle(bundle) {
+    if (!bundle || !bundle.scores || typeof bundle.scores !== 'object') return 0;
+    let totalEntries = 0;
+    Object.keys(bundle.scores).forEach(mk => {
+      const mObj = bundle.scores[mk];
+      if (!mObj || typeof mObj !== 'object') return;
+      Object.keys(mObj).forEach(sid => {
+        const rec = mObj[sid];
+        if (!rec) return;
+        const hasTp = Array.isArray(rec.tp) && rec.tp.some(v => v !== '' && v !== null && v !== undefined);
+        const hasOther = (rec.asts !== '' && rec.asts !== undefined) || (rec.asas !== '' && rec.asas !== undefined);
+        if (hasTp || hasOther) totalEntries++;
+      });
+    });
+    return totalEntries;
+  }
+
+  function countTPInBundle(bundle) {
+    if (!bundle || !bundle.tpByJenjang) return 0;
+    let count = 0;
+    Object.keys(bundle.tpByJenjang).forEach(j => {
+      const mMap = bundle.tpByJenjang[j];
+      if (!mMap || typeof mMap !== 'object') return;
+      Object.keys(mMap).forEach(mk => {
+        if (Array.isArray(mMap[mk])) {
+          count += mMap[mk].filter(t => String(t || '').trim() !== '').length;
+        }
+      });
+    });
+    if (bundle.tpByClass && typeof bundle.tpByClass === 'object') {
+      Object.keys(bundle.tpByClass).forEach(cn => {
+        const mMap = bundle.tpByClass[cn];
+        if (!mMap || typeof mMap !== 'object') return;
+        Object.keys(mMap).forEach(mk => {
+          if (Array.isArray(mMap[mk])) {
+            count += mMap[mk].filter(t => String(t || '').trim() !== '').length;
+          }
+        });
+      });
+    }
+    return count;
+  }
+
+  function countFilledObjKeys(obj, checkFn) {
+    if (!obj || typeof obj !== 'object') return 0;
+    return Object.keys(obj).filter(k => checkFn(obj[k])).length;
+  }
+
+  function computeFullStateSummary(stateObj) {
+    const st = stateObj || APP_STATE || {};
+    const sem1 = (st.semesterData && st.semesterData['1']) ? st.semesterData['1'] : {};
+    const sem2 = (st.semesterData && st.semesterData['2']) ? st.semesterData['2'] : {};
+
+    const classes = Array.isArray(st.classes) ? st.classes : [];
+    const students = Array.isArray(st.students) ? st.students : [];
+    const users = Array.isArray(st.users) ? st.users : [];
+    const auditLogs = Array.isArray(st.auditLogs) ? st.auditLogs : [];
+    const lockedCount = st.lockedClasses ? Object.keys(st.lockedClasses).filter(k => st.lockedClasses[k]).length : 0;
+
+    const scoresSem1 = countScoresInBundle(sem1);
+    const scoresSem2 = countScoresInBundle(sem2);
+    const tpTotal = countTPInBundle(sem1) + countTPInBundle(sem2);
+
+    const kokuSem1 = countFilledObjKeys(sem1.kokurikulerNilai, v => v && String(v.capaian || '').trim() !== '');
+    const kokuSem2 = countFilledObjKeys(sem2.kokurikulerNilai, v => v && String(v.capaian || '').trim() !== '');
+
+    const keisSem1 = countFilledObjKeys(sem1.keislamanNilai, v => isKeislamanRecordFilled(v));
+    const keisSem2 = countFilledObjKeys(sem2.keislamanNilai, v => isKeislamanRecordFilled(v));
+
+    const hadirSem1 = countFilledObjKeys(sem1.kehadiran, v => v && (Number(v.sakit || 0) > 0 || Number(v.izin || 0) > 0 || Number(v.alpha || 0) > 0 || String(v.catatan || '').trim() !== ''));
+    const hadirSem2 = countFilledObjKeys(sem2.kehadiran, v => v && (Number(v.sakit || 0) > 0 || Number(v.izin || 0) > 0 || Number(v.alpha || 0) > 0 || String(v.catatan || '').trim() !== ''));
+
+    const ekskulSem1 = countFilledObjKeys(sem1.ekskulNilai, arr => Array.isArray(arr) && arr.some(x => String(x || '').trim() !== ''));
+    const ekskulSem2 = countFilledObjKeys(sem2.ekskulNilai, arr => Array.isArray(arr) && arr.some(x => String(x || '').trim() !== ''));
+
+    let byteSize = 0;
+    try { byteSize = new Blob([JSON.stringify(st)]).size; } catch (e) { byteSize = 0; }
+
+    return {
+      schoolName: (st.sekolah && st.sekolah.nama) ? st.sekolah.nama : '-',
+      npsn: (st.sekolah && st.sekolah.npsn) ? st.sekolah.npsn : '-',
+      tahunPelajaran: (st.periodik && st.periodik.tahunPelajaran) ? st.periodik.tahunPelajaran : '-',
+      semester: (st.periodik && st.periodik.semester) ? st.periodik.semester : '-',
+      classCount: classes.length,
+      studentCount: students.length,
+      userCount: users.length,
+      scoresSem1,
+      scoresSem2,
+      scoresTotal: scoresSem1 + scoresSem2,
+      tpTotal,
+      kokuTotal: kokuSem1 + kokuSem2,
+      keisTotal: keisSem1 + keisSem2,
+      hadirTotal: hadirSem1 + hadirSem2,
+      ekskulTotal: ekskulSem1 + ekskulSem2,
+      lockedCount,
+      auditLogCount: auditLogs.length,
+      extraMulokCount: (st.mapelConfig && Array.isArray(st.mapelConfig.extraMuloks)) ? st.mapelConfig.extraMuloks.length : 0,
+      byteSize
+    };
+  }
+
+  function formatByteSize(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function getLastBackupMeta() {
+    try {
+      const raw = localStorage.getItem(LAST_BACKUP_META_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saveLastBackupMeta(filename, byteSize) {
+    try {
+      localStorage.setItem(LAST_BACKUP_META_KEY, JSON.stringify({
+        timestamp: new Date().toISOString(),
+        filename,
+        byteSize,
+        by: CURRENT_USER ? CURRENT_USER.nama : 'Admin'
+      }));
+    } catch (e) {}
+  }
+
+  /* -------------------------------------------------------------------------
+     2. TITIK PULIH DARURAT DI BROWSER (AUTO-SNAPSHOT LOCALSTORAGE)
+     ------------------------------------------------------------------------- */
+  function getLocalSnapshots() {
+    try {
+      const raw = localStorage.getItem(SNAPSHOT_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveLocalSnapshot(reasonLabel) {
+    try {
+      if (typeof collectVisibleInputsIntoState === 'function') collectVisibleInputsIntoState();
+      syncActiveSemesterPointers();
+      const summary = computeFullStateSummary(APP_STATE);
+      const entry = {
+        id: 'snap_' + Date.now(),
+        createdAt: new Date().toISOString(),
+        reason: reasonLabel || 'Titik Pulih Manual',
+        schoolName: summary.schoolName,
+        tahunPelajaran: summary.tahunPelajaran,
+        studentCount: summary.studentCount,
+        scoresTotal: summary.scoresTotal,
+        byteSize: summary.byteSize,
+        data: cloneObj(APP_STATE)
+      };
+
+      const list = getLocalSnapshots();
+      list.unshift(entry);
+      while (list.length > MAX_SNAPSHOTS) list.pop();
+
+      let saved = false;
+      while (list.length > 0 && !saved) {
+        try {
+          localStorage.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(list));
+          saved = true;
+        } catch (quotaErr) {
+          list.pop();
+        }
+      }
+      return saved;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  window.createManualSnapshotPoint = function() {
+    if (!CURRENT_USER || CURRENT_USER.role !== 'admin') {
+      showToast('Fitur Titik Pulih khusus Admin / Operator Sekolah.', 'error');
+      return;
+    }
+    const ok = saveLocalSnapshot('Titik Pulih Manual (Admin)');
+    if (ok) {
+      showToast('Titik Pulih Darurat berhasil disimpan di browser!');
+      if (CURRENT_VIEW === 'backupcenter') navigate('backupcenter');
+    } else {
+      showToast('Memori browser penuh untuk snapshot lokal. Gunakan tombol Unduh Full Backup (.json).', 'error');
+    }
+  };
+
+  window.deleteLocalSnapshot = function(snapId) {
+    const list = getLocalSnapshots().filter(s => s.id !== snapId);
+    try { localStorage.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(list)); } catch (e) {}
+    if (CURRENT_VIEW === 'backupcenter') navigate('backupcenter');
+    showToast('Titik pulih lokal dihapus.', 'info');
+  };
+
+  window.downloadLocalSnapshot = function(snapId) {
+    const snap = getLocalSnapshots().find(s => s.id === snapId);
+    if (!snap || !snap.data) {
+      showToast('Titik pulih tidak ditemukan.', 'error');
+      return;
+    }
+    const payload = {
+      ...snap.data,
+      _backupMeta: {
+        app: 'RAPOR_KMPM_SMP_PRO',
+        version: '14.6',
+        scope: 'ALL_DATA_FULL_SYSTEM',
+        createdAt: snap.createdAt,
+        reason: snap.reason,
+        schoolName: snap.schoolName,
+        tahunPelajaran: snap.tahunPelajaran
+      }
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const tgl = String(snap.createdAt || '').slice(0, 16).replace(/[:T]/g, '-');
+    a.download = `SNAPSHOT_RAPOR_KMPM_${tgl}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('File snapshot (.json) berhasil diunduh!');
+  };
+
+  window.restoreFromLocalSnapshot = function(snapId) {
+    if (!CURRENT_USER || CURRENT_USER.role !== 'admin') {
+      showToast('Akses ditolak! Restore seluruh data hanya untuk Admin.', 'error');
+      return;
+    }
+    const snap = getLocalSnapshots().find(s => s.id === snapId);
+    if (!snap || !snap.data) {
+      showToast('Data titik pulih tidak ditemukan.', 'error');
+      return;
+    }
+    openRestorePreviewModal(snap.data, `Titik Pulih (${snap.reason} — ${formatAuditTimestamp(snap.createdAt)})`, true);
+  };
+
+  /* -------------------------------------------------------------------------
+     3. FULL BACKUP SEMUA DATA SEKALIGUS (.json)
+     ------------------------------------------------------------------------- */
+  window.backupAllDataJSON = function(options = {}) {
+    if (typeof collectVisibleInputsIntoState === 'function') {
+      collectVisibleInputsIntoState();
+    }
+    syncActiveSemesterPointers();
+
+    const includeCloudEl = document.getElementById('cb_backup_include_supabase');
+    const includeSupabase = typeof options.includeSupabase === 'boolean'
+      ? options.includeSupabase
+      : !!(includeCloudEl && includeCloudEl.checked);
+
+    const summary = computeFullStateSummary(APP_STATE);
+    const now = new Date();
+    const pad2 = n => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+    const safeSchool = String(summary.schoolName || 'SMP')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || 'SMP';
+    const safeTP = String(summary.tahunPelajaran || 'TP').replace(/[^0-9-]+/g, '-');
+
+    const payload = {
+      ...cloneObj(APP_STATE),
+      _backupMeta: {
+        app: 'RAPOR_KMPM_SMP_PRO',
+        version: '14.6',
+        scope: 'ALL_DATA_FULL_SYSTEM',
+        createdAt: now.toISOString(),
+        createdBy: CURRENT_USER ? `${CURRENT_USER.nama} (${CURRENT_USER.username})` : 'Admin',
+        schoolName: summary.schoolName,
+        npsn: summary.npsn,
+        tahunPelajaran: summary.tahunPelajaran,
+        semester: summary.semester,
+        stats: {
+          classes: summary.classCount,
+          students: summary.studentCount,
+          users: summary.userCount,
+          scoresSem1: summary.scoresSem1,
+          scoresSem2: summary.scoresSem2,
+          tpTotal: summary.tpTotal,
+          kokuTotal: summary.kokuTotal,
+          keisTotal: summary.keisTotal,
+          hadirTotal: summary.hadirTotal,
+          ekskulTotal: summary.ekskulTotal
+        }
+      }
+    };
+
+    if (includeSupabase) {
+      payload._supabaseConfig = getSupabaseConfig();
+    }
+
+    const dataStr = JSON.stringify(payload, null, 2);
+    const blob = new Blob([dataStr], { type: 'application/json' });
+    const filename = `FULL_BACKUP_RAPOR_KMPM_${safeSchool}_${safeTP}_${stamp}.json`;
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    saveLastBackupMeta(filename, blob.size);
+    if (CURRENT_VIEW === 'backupcenter') navigate('backupcenter');
+    if (!options.silentToast) {
+      showToast(`Full Backup semua data (${summary.classCount} kelas, ${summary.studentCount} murid, Sem 1 & 2) berhasil diunduh!`);
+    }
+    return filename;
+  };
+
+  window.backupJSON = function() {
+    return window.backupAllDataJSON({ includeSupabase: false });
+  };
+
+  /* -------------------------------------------------------------------------
+     4. FULL IMPORT / RESTORE SEMUA DATA SEKALIGUS (VALIDASI + PRATINJAU + CLOUD SYNC)
+     ------------------------------------------------------------------------- */
+  function extractStatePayloadFromJSON(parsed) {
+    if (!parsed || typeof parsed !== 'object') return null;
+    const candidate = (parsed.data && typeof parsed.data === 'object' && parsed.data.sekolah && Array.isArray(parsed.data.students))
+      ? parsed.data
+      : parsed;
+    if (!candidate.sekolah || !Array.isArray(candidate.students)) return null;
+    return candidate;
+  }
+
+  function openRestorePreviewModal(rawParsed, fileName, fromSnapshot = false) {
+    const cleanPayload = extractStatePayloadFromJSON(rawParsed);
+    if (!cleanPayload) {
+      showToast('Format file backup JSON tidak valid. Pastikan file berasal dari Backup RAPOR KMPM SMP Pro.', 'error');
+      return;
+    }
+
+    const normalizedPreview = normalizeState(cleanPayload);
+    const curSum = computeFullStateSummary(APP_STATE);
+    const incSum = computeFullStateSummary(normalizedPreview);
+    const meta = (rawParsed && rawParsed._backupMeta && typeof rawParsed._backupMeta === 'object') ? rawParsed._backupMeta : null;
+    const hasCloudCfg = !!(rawParsed && rawParsed._supabaseConfig && rawParsed._supabaseConfig.url && rawParsed._supabaseConfig.anonKey);
+
+    PENDING_RESTORE_DATA = {
+      stateRaw: cleanPayload,
+      supabaseConfig: hasCloudCfg ? rawParsed._supabaseConfig : null,
+      fromSnapshot
+    };
+    PENDING_RESTORE_FILENAME = fileName || 'Backup.json';
+
+    const rows = [
+      ['Nama Sekolah', curSum.schoolName, incSum.schoolName],
+      ['Tahun Pelajaran / Sem', `${curSum.tahunPelajaran} (${curSum.semester})`, `${incSum.tahunPelajaran} (${incSum.semester})`],
+      ['Jumlah Rombel / Kelas', `${curSum.classCount} kelas`, `${incSum.classCount} kelas`],
+      ['Total Murid (Semua Kelas)', `${curSum.studentCount} murid`, `${incSum.studentCount} murid`],
+      ['Nilai Intrakurikuler (Sem 1 + 2)', `${curSum.scoresSem1} + ${curSum.scoresSem2} entri`, `${incSum.scoresSem1} + ${incSum.scoresSem2} entri`],
+      ['Tujuan Pembelajaran (TP)', `${curSum.tpTotal} butir`, `${incSum.tpTotal} butir`],
+      ['Kokurikuler & Ekskul', `${curSum.kokuTotal} / ${curSum.ekskulTotal} data`, `${incSum.kokuTotal} / ${incSum.ekskulTotal} data`],
+      ['Kekhasan Keislaman', `${curSum.keisTotal} data`, `${incSum.keisTotal} data`],
+      ['Kehadiran & Catatan Wali', `${curSum.hadirTotal} data`, `${incSum.hadirTotal} data`],
+      ['Akun Login (Admin/Guru/Wali)', `${curSum.userCount} akun`, `${incSum.userCount} akun`]
+    ];
+
+    const bodyHtml = `
+      <div class="space-y-3.5 text-xs">
+        <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950">
+          <div class="font-extrabold flex items-center gap-1.5">
+            <i class="fa-solid fa-file-shield text-emerald-700"></i> File Backup Tervalidasi — Siap Restore Keseluruhan
+          </div>
+          <div class="mt-1 text-[11px] text-emerald-800 space-y-0.5">
+            <div>Sumber: <strong>${escapeHtml(PENDING_RESTORE_FILENAME)}</strong></div>
+            ${meta && meta.createdAt ? `<div>Dibuat pada: <strong>${escapeHtml(formatAuditTimestamp(meta.createdAt))}</strong>${meta.createdBy ? ` oleh ${escapeHtml(meta.createdBy)}` : ''}</div>` : ''}
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-[11.5px] border-collapse">
+            <thead>
+              <tr class="bg-slate-800 text-white">
+                <th class="p-2 text-left">Komponen Data</th>
+                <th class="p-2 text-left">Kondisi Saat Ini</th>
+                <th class="p-2 text-left bg-emerald-800">Isi File Backup (Akan Dipulihkan)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr class="border-b border-slate-100">
+                  <td class="p-2 font-bold text-slate-700">${escapeHtml(r[0])}</td>
+                  <td class="p-2 text-slate-500">${escapeHtml(r[1])}</td>
+                  <td class="p-2 font-bold text-emerald-900 bg-emerald-50/40">${escapeHtml(r[2])}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+
+        ${hasCloudCfg ? `
+          <label class="flex items-start gap-2 p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-950 cursor-pointer">
+            <input id="cb_restore_supabase_cfg" type="checkbox" class="mt-0.5 rounded accent-sky-700">
+            <span class="text-[11px]"><strong>Pulihkan juga Pengaturan Koneksi Supabase</strong> dari file backup ini (${escapeHtml(rawParsed._supabaseConfig.url)}).</span>
+          </label>
+        ` : ''}
+
+        <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[11px] flex items-start gap-2">
+          <i class="fa-solid fa-shield-halved text-amber-600 mt-0.5 shrink-0"></i>
+          <div>
+            <strong>Perlindungan Otomatis:</strong> Seluruh data saat ini akan diganti total dengan isi file backup (termasuk disinkronkan ke Supabase Cloud jika terhubung). Sebelum menimpa, sistem otomatis membuat <strong>Titik Pulih Darurat</strong> di browser.
+          </div>
+        </div>
+      </div>
+    `;
+
+    openModal(
+      'Konfirmasi Import / Restore Semua Data Sekaligus',
+      bodyHtml,
+      `<button type="button" onclick="cancelPendingRestore()" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">Batal</button>
+       <button type="button" id="btn-confirm-full-restore" onclick="executeFullRestoreFromPending()" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow flex items-center gap-1.5">
+         <i class="fa-solid fa-rotate-left"></i> Ya, Restore Semua Data Sekarang
+       </button>`
+    );
+  }
+
+  window.cancelPendingRestore = function() {
+    PENDING_RESTORE_DATA = null;
+    PENDING_RESTORE_FILENAME = '';
+    closeModal();
+  };
+
+  window.executeFullRestoreFromPending = async function() {
+    if (!PENDING_RESTORE_DATA || !PENDING_RESTORE_DATA.stateRaw) {
+      closeModal();
+      return;
+    }
+
+    const btn = document.getElementById('btn-confirm-full-restore');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Memulihkan & Sinkron Cloud...';
+    }
+
+    try {
+      if (!PENDING_RESTORE_DATA.fromSnapshot) {
+        saveLocalSnapshot(`Otomatis Sebelum Restore (${PENDING_RESTORE_FILENAME})`);
+      }
+
+      const cbCloud = document.getElementById('cb_restore_supabase_cfg');
+      if (cbCloud && cbCloud.checked && PENDING_RESTORE_DATA.supabaseConfig) {
+        localStorage.setItem(SUPABASE_CONFIG_KEY, JSON.stringify(PENDING_RESTORE_DATA.supabaseConfig));
+      }
+
+      const cleanObj = cloneObj(PENDING_RESTORE_DATA.stateRaw);
+      delete cleanObj._backupMeta;
+      delete cleanObj._supabaseConfig;
+
+      const prevUserUsername = CURRENT_USER ? CURRENT_USER.username : 'admin';
+      const restored = normalizeState(cleanObj);
+      APP_STATE = restored;
+      syncExtraMuloksToMaster(APP_STATE.mapelConfig && APP_STATE.mapelConfig.extraMuloks);
+      syncActiveSemesterPointers();
+
+      if (CURRENT_USER) {
+        const matchedUser = (APP_STATE.users || []).find(u => String(u.username || '').toLowerCase() === String(prevUserUsername || '').toLowerCase())
+          || (APP_STATE.users || []).find(u => u.role === 'admin')
+          || (APP_STATE.users || [])[0];
+        if (matchedUser) {
+          CURRENT_USER = matchedUser;
+          try { sessionStorage.setItem(SESSION_KEY, matchedUser.id); } catch (e) {}
+        }
+      }
+
+      DIRTY_KEYS.clear();
+      DELETED_STUDENT_IDS.clear();
+      DIRTY_KEYS.add('__FULL_REPLACE__');
+      persistPendingSyncMeta();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(APP_STATE));
+      HAS_UNSAVED_CHANGES = false;
+      LAST_SAVED_TIME = getCurrentTimeLabel();
+
+      let cloudSynced = false;
+      if (SUPABASE_CONNECTED && SUPABASE_CLIENT) {
+        clearTimeout(SUPABASE_SYNC_TIMER);
+        SUPABASE_SYNC_TIMER = null;
+        cloudSynced = await pushToSupabase(false);
+      }
+
+      PENDING_RESTORE_DATA = null;
+      PENDING_RESTORE_FILENAME = '';
+      SELECTED_STUDENT_IDX = 0;
+      ACTIVE_CLASS = getActiveClassName();
+
+      closeModal();
+      updateAuthUI();
+      updateSaveButtonsUI('saved');
+      navigate(CURRENT_VIEW, true);
+
+      const sum = computeFullStateSummary(APP_STATE);
+      showToast(
+        `Restore selesai! ${sum.classCount} kelas & ${sum.studentCount} murid pulih sepenuhnya` +
+        (cloudSynced ? ' & tersinkron ke Cloud.' : ' di browser.')
+      );
+    } catch (err) {
+      console.error('Execute full restore error:', err);
+      showToast('Gagal memulihkan data: ' + (err.message || 'Kesalahan tidak diketahui'), 'error');
+      closeModal();
+    }
+  };
+
+  window.handleFullRestoreFile = function(file) {
+    if (!CURRENT_USER || CURRENT_USER.role !== 'admin') {
+      showToast('Akses ditolak! Import/Restore semua data khusus Admin / Operator.', 'error');
+      return;
+    }
+    if (!file) return;
+    if (!/\.json$/i.test(file.name)) {
+      showToast('File harus berformat .json hasil Backup aplikasi ini.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const parsed = JSON.parse(e.target.result);
+        openRestorePreviewModal(parsed, file.name, false);
+      } catch (err) {
+        showToast('File JSON rusak atau tidak dapat dibaca.', 'error');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  window.restoreJSON = function(event) {
+    const file = event && event.target && event.target.files ? event.target.files[0] : null;
+    if (file) window.handleFullRestoreFile(file);
+    if (event && event.target) event.target.value = '';
+  };
+
+  /* -------------------------------------------------------------------------
+     5. RESET SEMUA DATA SEKALIGUS (MODE BERSIH TOTAL & MODE DATA CONTOH)
+     ------------------------------------------------------------------------- */
+  function buildBlankCleanState(keepSchoolAndClasses, keepUsers) {
+    const prevSchool = cloneObj(APP_STATE.sekolah || {});
+    const prevPeriodik = cloneObj(APP_STATE.periodik || {});
+    const prevClasses = cloneObj(getClassesList());
+    const prevMapelConfig = cloneObj(APP_STATE.mapelConfig || {});
+    const prevBobot = cloneObj(APP_STATE.bobotNilai || getDefaultBobotNilai());
+    const prevKktp = cloneObj(APP_STATE.kktp || createDefaultKKTPList());
+    const prevKktpByMapel = cloneObj(APP_STATE.kktpByMapel || {});
+    const prevEkskulNames = [...(APP_STATE.ekskulNames || ['Pramuka', 'Komputer', 'Ekstra 3', 'Ekstra 4', 'Ekstra 5'])];
+    const prevKeislamanConfig = cloneObj(getKeislamanConfig());
+    const prevUsers = cloneObj(APP_STATE.users || getDefaultUsers());
+
+    const fresh = getDefaultState();
+    fresh.students = [];
+    fresh.deletedStudentIds = [];
+    fresh.lockedClasses = {};
+    fresh.auditLogs = [];
+    fresh.auditLogsClearedAt = new Date().toISOString();
+    fresh.archiveHistory = [];
+
+    if (keepSchoolAndClasses) {
+      fresh.sekolah = prevSchool;
+      fresh.periodik = prevPeriodik;
+      fresh.classes = prevClasses;
+      fresh.mapelConfig = prevMapelConfig;
+      fresh.bobotNilai = prevBobot;
+      fresh.kktp = prevKktp;
+      fresh.kktpByMapel = prevKktpByMapel;
+      fresh.ekskulNames = prevEkskulNames;
+      fresh.keislamanConfig = prevKeislamanConfig;
+      syncExtraMuloksToMaster(fresh.mapelConfig.extraMuloks || []);
+    } else {
+      syncExtraMuloksToMaster([]);
+    }
+
+    if (keepUsers) {
+      fresh.users = prevUsers;
+    }
+
+    const emptyScores = {};
+    const emptyTP = {};
+    const emptyStages = {};
+    MAPEL_MASTER.forEach(m => {
+      emptyScores[m.key] = {};
+      emptyTP[m.key] = Array(10).fill('');
+      emptyStages[m.key] = Array(10).fill('');
+    });
+
+    const ekLen = Math.max(5, (fresh.ekskulNames || []).length);
+    const emptyEkTP = Array.from({ length: ekLen }, () => ['', '', '']);
+    const makeEmptyBundle = () => ({
+      tpByJenjang: { VII: cloneObj(emptyTP), VIII: cloneObj(emptyTP), IX: cloneObj(emptyTP) },
+      tpByClass: {},
+      tpPmStageByJenjang: { VII: cloneObj(emptyStages), VIII: cloneObj(emptyStages), IX: cloneObj(emptyStages) },
+      tpPmStageByClass: {},
+      kokurikulerConfig: getDefaultKokurikulerConfig(),
+      kokurikulerByJenjang: createDefaultKokurikulerByJenjang(),
+      scores: cloneObj(emptyScores),
+      kokurikulerNilai: {},
+      kehadiran: {},
+      ekskulNilai: {},
+      ekskulPredikat: {},
+      ekskulTP: cloneObj(emptyEkTP),
+      keislamanNilai: {}
+    });
+
+    fresh.semesterData = {
+      '1': makeEmptyBundle(),
+      '2': makeEmptyBundle()
+    };
+    fresh.tp = cloneObj(emptyTP);
+    fresh.tpByJenjang = fresh.semesterData['1'].tpByJenjang;
+    fresh.scores = fresh.semesterData['1'].scores;
+    fresh.kokurikulerNilai = {};
+    fresh.kehadiran = {};
+    fresh.ekskulNilai = {};
+    fresh.ekskulPredikat = {};
+    fresh.ekskulTP = cloneObj(emptyEkTP);
+    fresh.keislamanNilai = {};
+
+    return normalizeState(fresh);
+  }
+
+  window.selectResetModeUI = function(mode) {
+    RESET_MODE_SELECTED = (mode === 'factory') ? 'factory' : 'clean';
+    const optsWrap = document.getElementById('clean_reset_options_wrap');
+    if (optsWrap) {
+      optsWrap.classList.toggle('opacity-45', RESET_MODE_SELECTED === 'factory');
+      optsWrap.classList.toggle('pointer-events-none', RESET_MODE_SELECTED === 'factory');
+    }
+    const cardClean = document.getElementById('card_reset_mode_clean');
+    const cardFactory = document.getElementById('card_reset_mode_factory');
+    if (cardClean) {
+      cardClean.className = `p-3 rounded-xl border-2 cursor-pointer transition ${RESET_MODE_SELECTED === 'clean' ? 'border-rose-500 bg-rose-50/70' : 'border-slate-200 bg-white hover:border-slate-300'}`;
+    }
+    if (cardFactory) {
+      cardFactory.className = `p-3 rounded-xl border-2 cursor-pointer transition ${RESET_MODE_SELECTED === 'factory' ? 'border-rose-500 bg-rose-50/70' : 'border-slate-200 bg-white hover:border-slate-300'}`;
+    }
+  };
+
+  window.validateResetPhraseInput = function(val) {
+    const btn = document.getElementById('btn_execute_full_reset');
+    if (!btn) return;
+    const ok = String(val || '').trim().toUpperCase() === 'RESET';
+    btn.disabled = !ok;
+    btn.className = ok
+      ? 'w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow flex items-center justify-center gap-2 transition cursor-pointer'
+      : 'w-full py-2.5 px-4 rounded-xl bg-slate-200 text-slate-400 text-xs font-extrabold flex items-center justify-center gap-2 cursor-not-allowed';
+  };
+
+  window.executeFullSystemReset = async function(params = null) {
+    if (!CURRENT_USER || CURRENT_USER.role !== 'admin') {
+      showToast('Akses ditolak! Reset semua data hanya boleh dilakukan oleh Admin.', 'error');
+      return;
+    }
+
+    const mode = (params && params.mode) ? params.mode : RESET_MODE_SELECTED;
+    const keepSchool = params ? !!params.keepSchool : !!(document.getElementById('cb_reset_keep_school')?.checked);
+    const keepUsers = params ? !!params.keepUsers : !!(document.getElementById('cb_reset_keep_users')?.checked);
+    const autoBackup = params ? !!params.autoBackup : !!(document.getElementById('cb_reset_auto_backup')?.checked);
+
+    if (!params) {
+      const phrase = String(document.getElementById('input_reset_confirm_phrase')?.value || '').trim().toUpperCase();
+      if (phrase !== 'RESET') {
+        showToast('Ketik kata RESET terlebih dahulu untuk melanjutkan.', 'error');
+        return;
+      }
+    }
+
+    const btn = document.getElementById('btn_execute_full_reset');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Mereset & Menyinkronkan Cloud...';
+    }
+
+    try {
+      saveLocalSnapshot(mode === 'factory' ? 'Otomatis Sebelum Factory Reset' : 'Otomatis Sebelum Reset Bersih');
+      if (autoBackup) {
+        window.backupAllDataJSON({ includeSupabase: false, silentToast: true });
+      }
+
+      const prevUsername = CURRENT_USER ? CURRENT_USER.username : 'admin';
+      if (mode === 'factory') {
+        syncExtraMuloksToMaster([]);
+        APP_STATE = getDefaultState();
+        APP_STATE.auditLogsClearedAt = new Date().toISOString();
+      } else {
+        APP_STATE = buildBlankCleanState(keepSchool, keepUsers);
+      }
+
+      syncActiveSemesterPointers();
+
+      const matchedAdmin = (APP_STATE.users || []).find(u => String(u.username || '').toLowerCase() === String(prevUsername || '').toLowerCase())
+        || (APP_STATE.users || []).find(u => u.role === 'admin')
+        || (APP_STATE.users || [])[0];
+      if (matchedAdmin) {
+        CURRENT_USER = matchedAdmin;
+        try { sessionStorage.setItem(SESSION_KEY, matchedAdmin.id); } catch (e) {}
+      }
+
+      DIRTY_KEYS.clear();
+      DELETED_STUDENT_IDS.clear();
+      DIRTY_KEYS.add('__FULL_REPLACE__');
+      persistPendingSyncMeta();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(APP_STATE));
+      HAS_UNSAVED_CHANGES = false;
+      LAST_SAVED_TIME = getCurrentTimeLabel();
+
+      let cloudSynced = false;
+      if (SUPABASE_CONNECTED && SUPABASE_CLIENT) {
+        clearTimeout(SUPABASE_SYNC_TIMER);
+        SUPABASE_SYNC_TIMER = null;
+        cloudSynced = await pushToSupabase(false);
+      }
+
+      SELECTED_STUDENT_IDX = 0;
+      ACTIVE_CLASS = getActiveClassName();
+      closeModal();
+      updateAuthUI();
+      updateSaveButtonsUI('saved');
+      navigate('backupcenter', true);
+
+      showToast(
+        (mode === 'factory'
+          ? 'Seluruh data berhasil di-reset ke Data Contoh Bawaan'
+          : 'Seluruh data operasional berhasil dikosongkan (Reset Bersih)') +
+        (cloudSynced ? ' & tersinkron ke Cloud!' : '!'),
+        'info'
+      );
+    } catch (err) {
+      console.error('Full reset error:', err);
+      showToast('Gagal mereset data: ' + (err.message || 'Kesalahan sistem'), 'error');
+      if (CURRENT_VIEW === 'backupcenter') navigate('backupcenter');
+    }
+  };
+
+  window.confirmResetData = function() {
+    if (!CURRENT_USER || CURRENT_USER.role !== 'admin') {
+      showToast('Akses ditolak! Reset semua data khusus Admin / Operator.', 'error');
+      return;
+    }
+    navigate('backupcenter');
+    setTimeout(() => {
+      const resetCard = document.getElementById('section_full_reset_card');
+      if (resetCard) resetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    showToast('Gunakan panel Reset Semua Data di Menu 26 untuk memilih Reset Bersih atau Data Contoh.', 'info');
+  };
+
+  /* -------------------------------------------------------------------------
+     6. RENDER HALAMAN MENU 26: BACKUP, IMPORT/RESTORE & RESET SEMUA DATA
+     ------------------------------------------------------------------------- */
+  window.renderBackupRestoreResetCenter = function(container) {
+    if (!container) return;
+    if (!CURRENT_USER || CURRENT_USER.role !== 'admin') {
+      container.innerHTML = `
+        <div class="aslam-card p-6 max-w-xl mx-auto text-center space-y-2">
+          <i class="fa-solid fa-shield-halved text-3xl text-rose-500"></i>
+          <h3 class="font-bold text-slate-800 text-sm">Akses Khusus Admin / Operator Sekolah</h3>
+          <p class="text-xs text-slate-500">Menu Backup, Restore &amp; Reset Keseluruhan Data hanya dapat diakses oleh akun Admin.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const sum = computeFullStateSummary(APP_STATE);
+    const lastBackup = getLastBackupMeta();
+    const snapshots = getLocalSnapshots();
+    const sbCfg = getSupabaseConfig();
+
+    container.innerHTML = `
+      <div class="space-y-5 max-w-7xl mx-auto">
+
+        <!-- Hero Header -->
+        <div class="aslam-hero rounded-2xl p-5 text-white shadow-md flex flex-wrap items-center justify-between gap-4">
+          <div class="space-y-1 max-w-2xl">
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full aslam-gold-pill text-[10px] font-extrabold uppercase tracking-wider">
+              <i class="fa-solid fa-database"></i> Manajemen Database Keseluruhan (Full System)
+            </div>
+            <h3 class="text-lg sm:text-xl font-extrabold tracking-tight">Backup, Import / Restore &amp; Reset Semua Data Sekaligus</h3>
+            <p class="text-xs text-emerald-100/95 leading-relaxed">
+              Satu file <strong>.json</strong> menyimpan <strong>seluruh isi aplikasi sekaligus</strong> — identitas sekolah, logo, TTD digital, semua kelas (VII–IX), semua murid, semua mapel &amp; mulok, TP, nilai Semester 1 &amp; 2, Kokurikuler, Kekhasan Keislaman, Ekskul, Kehadiran &amp; Catatan, hingga akun login. Bukan per kelas atau per mapel.
+            </p>
+          </div>
+          <div class="flex flex-col items-start sm:items-end gap-1.5 text-xs shrink-0">
+            <span class="px-3 py-1 rounded-xl font-bold ${SUPABASE_CONNECTED ? 'bg-emerald-500/25 border border-emerald-300/40 text-emerald-100' : 'bg-white/15 border border-white/25 text-amber-200'}">
+              <i class="fa-solid ${SUPABASE_CONNECTED ? 'fa-cloud-check text-emerald-300' : 'fa-hard-drive text-amber-300'} mr-1.5"></i>
+              ${SUPABASE_CONNECTED ? `Cloud Aktif (${sbCfg.mode === 'modular' ? '6 Tabel Modular' : 'Standar'})` : 'Mode Lokal Browser'}
+            </span>
+            <span class="text-[11px] text-emerald-100/90">
+              Ukuran Database: <strong class="text-amber-300">${formatByteSize(sum.byteSize)}</strong>
+            </span>
+            <span class="text-[11px] text-emerald-100/80">
+              Backup Terakhir: <strong>${lastBackup ? escapeHtml(formatAuditTimestamp(lastBackup.timestamp)) : 'Belum pernah backup'}</strong>
+            </span>
+          </div>
+        </div>
+
+        <!-- Ringkasan Live Seluruh Isi Database -->
+        <div class="aslam-card p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                <i class="fa-solid fa-chart-pie text-emerald-700 mr-1.5"></i> Ringkasan Keseluruhan Data yang Tercakup Saat Ini
+              </h4>
+              <p class="text-[11px] text-slate-500">Sekolah: <strong>${escapeHtml(sum.schoolName)}</strong> (NPSN: ${escapeHtml(sum.npsn)}) • TP <strong>${escapeHtml(sum.tahunPelajaran)}</strong> • Aktif: <strong>${escapeHtml(sum.semester)}</strong></p>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+              <i class="fa-solid fa-check-double mr-1"></i> 100% Data Lintas Kelas &amp; Semester 1–2
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="text-[10px] font-bold text-slate-500 uppercase">Rombel / Kelas</div>
+              <div class="text-lg font-extrabold text-slate-900 mt-0.5">${sum.classCount} <span class="text-[11px] font-semibold text-slate-500">kelas</span></div>
+              <div class="text-[10px] text-slate-500">Jenjang VII, VIII, IX</div>
+            </div>
+            <div class="p-3 rounded-xl bg-sky-50/70 border border-sky-200">
+              <div class="text-[10px] font-bold text-sky-700 uppercase">Total Murid</div>
+              <div class="text-lg font-extrabold text-sky-900 mt-0.5">${sum.studentCount} <span class="text-[11px] font-semibold text-sky-700">murid</span></div>
+              <div class="text-[10px] text-sky-700">Seluruh rombel (35 kolom)</div>
+            </div>
+            <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+              <div class="text-[10px] font-bold text-emerald-700 uppercase">Nilai Intrakurikuler</div>
+              <div class="text-lg font-extrabold text-emerald-900 mt-0.5">${sum.scoresTotal} <span class="text-[11px] font-semibold text-emerald-700">entri</span></div>
+              <div class="text-[10px] text-emerald-700">Sem 1: ${sum.scoresSem1} • Sem 2: ${sum.scoresSem2}</div>
+            </div>
+            <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+              <div class="text-[10px] font-bold text-amber-800 uppercase">TP &amp; Mulok Tambahan</div>
+              <div class="text-lg font-extrabold text-amber-950 mt-0.5">${sum.tpTotal} <span class="text-[11px] font-semibold text-amber-800">butir TP</span></div>
+              <div class="text-[10px] text-amber-800">${getActiveReportMapels().length} mapel aktif (+${sum.extraMulokCount} mulok)</div>
+            </div>
+            <div class="p-3 rounded-xl bg-purple-50/70 border border-purple-200">
+              <div class="text-[10px] font-bold text-purple-700 uppercase">Kokurikuler &amp; Ekskul</div>
+              <div class="text-lg font-extrabold text-purple-950 mt-0.5">${sum.kokuTotal} <span class="text-[11px] font-semibold text-purple-700">/ ${sum.ekskulTotal}</span></div>
+              <div class="text-[10px] text-purple-700">DPL Sem 1–2 &amp; Ekskul</div>
+            </div>
+            <div class="p-3 rounded-xl bg-teal-50/70 border border-teal-200">
+              <div class="text-[10px] font-bold text-teal-700 uppercase">Kekhasan Keislaman</div>
+              <div class="text-lg font-extrabold text-teal-950 mt-0.5">${sum.keisTotal} <span class="text-[11px] font-semibold text-teal-700">rekaman</span></div>
+              <div class="text-[10px] text-teal-700">KQT, Fikih, Adab &amp; Ibadah</div>
+            </div>
+            <div class="p-3 rounded-xl bg-cyan-50/70 border border-cyan-200">
+              <div class="text-[10px] font-bold text-cyan-800 uppercase">Kehadiran &amp; Catatan</div>
+              <div class="text-lg font-extrabold text-cyan-950 mt-0.5">${sum.hadirTotal} <span class="text-[11px] font-semibold text-cyan-800">rekaman</span></div>
+              <div class="text-[10px] text-cyan-800">Absensi &amp; catatan wali Sem 1–2</div>
+            </div>
+            <div class="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+              <div class="text-[10px] font-bold text-rose-700 uppercase">Akun &amp; Sistem</div>
+              <div class="text-lg font-extrabold text-rose-950 mt-0.5">${sum.userCount} <span class="text-[11px] font-semibold text-rose-700">akun</span></div>
+              <div class="text-[10px] text-rose-700">${sum.lockedCount} kelas kunci • ${sum.auditLogCount} log</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3 Kolom Aksi Utama: BACKUP | IMPORT/RESTORE | RESET -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+
+          <!-- 1. KARTU BACKUP SEMUA DATA -->
+          <div class="aslam-card overflow-hidden flex flex-col">
+            <div class="bg-gradient-to-r from-blue-800 to-indigo-800 text-white px-4 py-3 flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-cloud-arrow-down text-amber-300"></i>
+              </div>
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-wide">1. Backup Semua Data</div>
+                <div class="text-[10.5px] text-blue-100">Unduh 1 file arsip utuh (.json)</div>
+              </div>
+            </div>
+
+            <div class="p-4 flex-1 flex flex-col justify-between space-y-4 text-xs">
+              <div class="space-y-3">
+                <p class="text-slate-600 leading-relaxed">
+                  Menyimpan seluruh data aplikasi lintas kelas, lintas mapel, dan lintas Semester 1 &amp; 2 ke komputer/HP Anda. Simpan file ini di Google Drive atau flashdisk secara berkala.
+                </p>
+
+                <label class="flex items-start gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                  <input id="cb_backup_include_supabase" type="checkbox" class="mt-0.5 rounded accent-blue-700">
+                  <span class="text-[11px] text-slate-700">
+                    <strong>Sertakan Pengaturan Supabase (URL &amp; Key)</strong><br>
+                    <span class="text-slate-500">Centang hanya jika file disimpan pribadi untuk pindah perangkat sendiri.</span>
+                  </span>
+                </label>
+
+                ${lastBackup ? `
+                  <div class="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-blue-900">
+                    <div class="font-bold"><i class="fa-solid fa-clock-rotate-left mr-1"></i> File Backup Terakhir:</div>
+                    <div class="truncate font-mono text-[10px] mt-0.5" title="${escapeHtml(lastBackup.filename)}">${escapeHtml(lastBackup.filename)}</div>
+                    <div class="text-[10px] text-blue-700 mt-0.5">${escapeHtml(formatAuditTimestamp(lastBackup.timestamp))} • ${formatByteSize(lastBackup.byteSize)}</div>
+                  </div>
+                ` : ''}
+              </div>
+
+              <div class="space-y-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="backupAllDataJSON()" class="w-full py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-extrabold shadow flex items-center justify-center gap-2 transition">
+                  <i class="fa-solid fa-download"></i> Unduh Full Backup (.json)
+                </button>
+                <button type="button" onclick="createManualSnapshotPoint()" class="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-[11px] font-bold flex items-center justify-center gap-1.5 transition">
+                  <i class="fa-solid fa-camera-rotate text-emerald-700"></i> Simpan Titik Pulih Cepat (di Browser)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. KARTU IMPORT / RESTORE SEMUA DATA -->
+          <div class="aslam-card overflow-hidden flex flex-col">
+            <div class="bg-gradient-to-r from-emerald-800 to-teal-700 text-white px-4 py-3 flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-upload text-amber-300"></i>
+              </div>
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-wide">2. Import / Restore Semua Data</div>
+                <div class="text-[10.5px] text-emerald-100">Pulihkan seluruh aplikasi dari file .json</div>
+              </div>
+            </div>
+
+            <div class="p-4 flex-1 flex flex-col justify-between space-y-4 text-xs">
+              <div class="space-y-3">
+                <p class="text-slate-600 leading-relaxed">
+                  Jika aplikasi bermasalah, pindah laptop, atau data terhapus tidak sengaja, cukup unggah file <strong>Full Backup (.json)</strong>. Sistem akan menampilkan <strong>Pratinjau Perbandingan Data</strong> terlebih dahulu sebelum menimpa.
+                </p>
+
+                <div id="full_restore_dropzone"
+                  ondragover="event.preventDefault(); this.classList.add('border-emerald-600','bg-emerald-50');"
+                  ondragleave="this.classList.remove('border-emerald-600','bg-emerald-50');"
+                  ondrop="event.preventDefault(); this.classList.remove('border-emerald-600','bg-emerald-50'); if(event.dataTransfer.files[0]) handleFullRestoreFile(event.dataTransfer.files[0]);"
+                  class="border-2 border-dashed border-emerald-300 bg-emerald-50/40 rounded-2xl p-5 text-center space-y-2 transition">
+                  <div class="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-lg">
+                    <i class="fa-solid fa-file-import"></i>
+                  </div>
+                  <div class="font-bold text-slate-800">Tarik &amp; Lepas File Backup (.json) di sini</div>
+                  <div class="text-[11px] text-slate-500">atau klik tombol di bawah untuk memilih file dari komputer/HP</div>
+                </div>
+
+                <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[11px] text-emerald-900">
+                  <i class="fa-solid fa-circle-check text-emerald-700 mr-1"></i>
+                  Kompatibel dengan file backup baru maupun lama, dan langsung menyinkronkan ulang ke <strong>Supabase Cloud</strong>.
+                </div>
+              </div>
+
+              <div class="pt-2 border-t border-slate-100">
+                <label class="cursor-pointer w-full py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow flex items-center justify-center gap-2 transition">
+                  <i class="fa-solid fa-folder-open"></i> Pilih File Backup (.json) untuk Restore
+                  <input type="file" accept=".json" class="hidden" onchange="if(this.files[0]) handleFullRestoreFile(this.files[0]); this.value='';">
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. KARTU RESET SEMUA DATA SEKALIGUS -->
+          <div id="section_full_reset_card" class="aslam-card overflow-hidden flex flex-col border-rose-200">
+            <div class="bg-gradient-to-r from-rose-700 to-red-800 text-white px-4 py-3 flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-triangle-exclamation text-amber-300"></i>
+              </div>
+              <div>
+                <div class="text-xs font-extrabold uppercase tracking-wide">3. Reset Semua Data Sekaligus</div>
+                <div class="text-[10.5px] text-rose-100">Kosongkan total atau kembalikan ke contoh</div>
+              </div>
+            </div>
+
+            <div class="p-4 flex-1 flex flex-col justify-between space-y-3 text-xs">
+              <div class="space-y-2.5">
+                <div id="card_reset_mode_clean" onclick="selectResetModeUI('clean')" class="p-3 rounded-xl border-2 cursor-pointer transition ${RESET_MODE_SELECTED === 'clean' ? 'border-rose-500 bg-rose-50/70' : 'border-slate-200 bg-white hover:border-slate-300'}">
+                  <div class="flex items-center gap-2 font-extrabold text-slate-900">
+                    <input type="radio" name="full_reset_mode" value="clean" ${RESET_MODE_SELECTED === 'clean' ? 'checked' : ''} onchange="selectResetModeUI('clean')" class="accent-rose-600">
+                    <span>Mode A: Reset Bersih (Mulai dari Nol)</span>
+                  </div>
+                  <p class="text-[11px] text-slate-600 mt-1 pl-5">Mengosongkan <strong>seluruh murid, seluruh nilai Sem 1 &amp; 2, TP, Kokurikuler, Keislaman, Ekskul, Kehadiran &amp; Audit Log</strong> di semua kelas sekaligus.</p>
+                </div>
+
+                <div id="clean_reset_options_wrap" class="pl-2 space-y-1.5 ${RESET_MODE_SELECTED === 'factory' ? 'opacity-45 pointer-events-none' : ''}">
+                  <label class="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                    <input id="cb_reset_keep_school" type="checkbox" checked class="rounded accent-emerald-700">
+                    <span>Pertahankan Identitas Sekolah, Rombel &amp; Mapel</span>
+                  </label>
+                  <label class="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                    <input id="cb_reset_keep_users" type="checkbox" checked class="rounded accent-emerald-700">
+                    <span>Pertahankan Akun Login (Admin, Guru, Wali Kelas)</span>
+                  </label>
+                </div>
+
+                <div id="card_reset_mode_factory" onclick="selectResetModeUI('factory')" class="p-3 rounded-xl border-2 cursor-pointer transition ${RESET_MODE_SELECTED === 'factory' ? 'border-rose-500 bg-rose-50/70' : 'border-slate-200 bg-white hover:border-slate-300'}">
+                  <div class="flex items-center gap-2 font-extrabold text-slate-900">
+                    <input type="radio" name="full_reset_mode" value="factory" ${RESET_MODE_SELECTED === 'factory' ? 'checked' : ''} onchange="selectResetModeUI('factory')" class="accent-rose-600">
+                    <span>Mode B: Reset Total ke Data Contoh Bawaan</span>
+                  </div>
+                  <p class="text-[11px] text-slate-600 mt-1 pl-5">Mengembalikan seluruh aplikasi (sekolah, rombel, murid, nilai &amp; akun) ke data demo pabrik awal.</p>
+                </div>
+
+                <label class="flex items-center gap-2 p-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-semibold cursor-pointer">
+                  <input id="cb_reset_auto_backup" type="checkbox" checked class="rounded accent-amber-600">
+                  <span>Otomatis unduh Backup (.json) sebelum Reset</span>
+                </label>
+
+                <div>
+                  <label class="block text-[11px] font-bold text-rose-800 mb-1">Ketik <span class="font-mono px-1.5 py-0.5 rounded bg-rose-100">RESET</span> untuk membuka kunci tombol:</label>
+                  <input id="input_reset_confirm_phrase" type="text" autocomplete="off" placeholder="Ketik RESET di sini..." oninput="validateResetPhraseInput(this.value)" class="w-full border border-rose-300 rounded-xl px-3 py-2 text-xs font-mono font-bold uppercase focus:border-rose-600 outline-none bg-white">
+                </div>
+              </div>
+
+              <div class="pt-2 border-t border-slate-100">
+                <button id="btn_execute_full_reset" type="button" disabled onclick="executeFullSystemReset()" class="w-full py-2.5 px-4 rounded-xl bg-slate-200 text-slate-400 text-xs font-extrabold flex items-center justify-center gap-2 cursor-not-allowed">
+                  <i class="fa-solid fa-trash-arrow-up"></i> Jalankan Reset Semua Data
+                </button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Panel Titik Pulih Darurat di Browser (Auto-Snapshot) -->
+        <div class="aslam-card overflow-hidden">
+          <div class="bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                <i class="fa-solid fa-clock-rotate-left text-amber-400"></i> Titik Pulih Darurat di Browser (${snapshots.length}/${MAX_SNAPSHOTS} Tersimpan)
+              </h4>
+              <p class="text-[11px] text-slate-300 mt-0.5">Terbuat otomatis setiap kali sebelum Restore atau Reset — memudahkan pemulihan 1-klik jika terjadi kesalahan.</p>
+            </div>
+            <button type="button" onclick="createManualSnapshotPoint()" class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold flex items-center gap-1.5">
+              <i class="fa-solid fa-plus"></i> Buat Titik Pulih Sekarang
+            </button>
+          </div>
+          <div class="p-4">
+            ${snapshots.length ? `
+              <div class="space-y-2">
+                ${snapshots.map((sn, i) => `
+                  <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div class="min-w-0">
+                      <div class="font-bold text-slate-800 flex flex-wrap items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">#${i + 1}</span>
+                        <span>${escapeHtml(sn.reason)}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-500 mt-1">
+                        <i class="fa-regular fa-clock mr-1"></i>${escapeHtml(formatAuditTimestamp(sn.createdAt))} •
+                        <strong>${escapeHtml(sn.schoolName)}</strong> (${escapeHtml(sn.tahunPelajaran)}) •
+                        ${sn.studentCount} murid • ${sn.scoresTotal} entri nilai • ${formatByteSize(sn.byteSize)}
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button type="button" onclick="restoreFromLocalSnapshot('${escapeHtml(sn.id)}')" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center gap-1">
+                        <i class="fa-solid fa-rotate-left"></i> Pulihkan
+                      </button>
+                      <button type="button" onclick="downloadLocalSnapshot('${escapeHtml(sn.id)}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold flex items-center gap-1">
+                        <i class="fa-solid fa-download"></i> Unduh .json
+                      </button>
+                      <button type="button" onclick="deleteLocalSnapshot('${escapeHtml(sn.id)}')" title="Hapus Titik Pulih" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200">
+                        <i class="fa-solid fa-trash text-[11px]"></i>
+                      </button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="text-center py-6 text-xs text-slate-500">
+                <i class="fa-solid fa-shield-halved text-2xl text-slate-300 mb-2 block"></i>
+                Belum ada titik pulih darurat tersimpan di browser ini. Klik <strong>Buat Titik Pulih Sekarang</strong> atau lakukan Backup rutin.
+              </div>
+            `}
+          </div>
+        </div>
+
+      </div>
+    `;
+  };
+
+  /* -------------------------------------------------------------------------
+     7. HOOK ROUTER NAVIGATE UNTUK MENU 26 (TANPA UBAH KODE TENGAH FILE)
+     ------------------------------------------------------------------------- */
+  if (typeof window.navigate === 'function') {
+    const _origNavBackupCenter = window.navigate;
+    window.navigate = function(viewId, skipAutoPull = false) {
+      const res = _origNavBackupCenter.call(this, viewId, skipAutoPull);
+      if (CURRENT_VIEW === 'backupcenter') {
+        const mainEl = document.getElementById('main-content');
+        window.renderBackupRestoreResetCenter(mainEl);
+      }
+      return res;
+    };
+  }
+
+  // Jika Admin sudah login saat skrip dimuat, segarkan sidebar agar Menu 26 langsung tampil
+  if (typeof CURRENT_USER !== 'undefined' && CURRENT_USER && typeof renderSidebar === 'function') {
+    renderSidebar();
+  }
+})();
+</script>
 </body>
 </html>
